@@ -146,3 +146,13 @@ List-form `cameras` and an omitted `state_joint_indices` need a `viam-labs:vla` 
 and `state_joint_indices` (`[0 .. state_dim-1]`).
 
 For a VLA model, `{"command": "start", "task": "close the box"}` overrides the configured `task`.
+
+## Development
+
+```sh
+docker run --rm --platform linux/amd64 --shm-size=2g -v "$PWD":/work -w /work \
+  -e PYTHONPATH=/work/lerobot-training:/work/tests <image> python3 -m pytest -q -m "not gpu"
+```
+
+Opt-in GPU smoke tests (`-m gpu`, need a CUDA device and large downloads): `LEROBOT_TEST_SMOLVLA=1` and
+`LEROBOT_TEST_COSMOS3=1` each turn on a 2-step `policy=smolvla` / `policy=cosmos3` run through `model.training.main`.

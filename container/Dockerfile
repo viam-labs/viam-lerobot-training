@@ -62,4 +62,13 @@ AutoTokenizer.from_pretrained('google/paligemma-3b-pt-224', use_fast=True, paddi
 RUN python3 -c "from transformers import AutoTokenizer; \
 AutoTokenizer.from_pretrained('google/paligemma-3b-pt-224', use_fast=True, padding_side='right')" \
     && chmod -R a+rwX /opt/hf
+
+# Cosmos3 loads its tokenizer with AutoTokenizer.from_pretrained('nvidia/Cosmos3-Nano' or
+# '-Edge') (processor_cosmos3.py). Neither repo is gated, so no token; cache both for jobs.
+# The reload runs offline, as the cache must be complete.
+RUN python3 -c "from transformers import AutoTokenizer; \
+[AutoTokenizer.from_pretrained(r) for r in ('nvidia/Cosmos3-Nano', 'nvidia/Cosmos3-Edge')]" \
+    && HF_HUB_OFFLINE=1 python3 -c "from transformers import AutoTokenizer; \
+[AutoTokenizer.from_pretrained(r) for r in ('nvidia/Cosmos3-Nano', 'nvidia/Cosmos3-Edge')]" \
+    && chmod -R a+rwX /opt/hf
 COPY container/GEMMA_TERMS.txt /opt/licenses/GEMMA_TERMS.txt

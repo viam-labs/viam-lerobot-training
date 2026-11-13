@@ -1,6 +1,6 @@
 Gemma is provided under and subject to the Gemma Terms of Use found at ai.google.dev/gemma/terms
 
-This image includes the PaliGemma tokenizer files from google/paligemma-3b-pt-224 (revision 35e4f46485b4d07967e7e9935bc3786aad50687c), which Pi0.5 uses to tokenize task text. The Gemma Terms of Use, as published at https://ai.google.dev/gemma/terms on 2026-11-02, follow.
+This image includes the PaliGemma tokenizer files from google/paligemma-3b-pt-224, which Pi0 and Pi0.5 use to tokenize task text. The Gemma Terms of Use, as published at https://ai.google.dev/gemma/terms on 2026-11-02, follow.
 
 ----
 

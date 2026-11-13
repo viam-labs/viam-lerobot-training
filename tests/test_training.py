@@ -1,5 +1,6 @@
 import json
 import math
+import os
 import sys
 import time
 
@@ -83,3 +84,18 @@ def test_end_to_end_act(tmp_path):
     assert "02655292c" in meta["versions"]["lerobot"]
     assert not any(p.is_symlink() for p in out.rglob("*"))
     assert not any("training_state" in p.parts for p in out.rglob("*"))
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("policy, env", [("smolvla", "LEROBOT_TEST_SMOLVLA"), ("cosmos3", "LEROBOT_TEST_COSMOS3")])
+def test_vla_smoke_on_gpu(tmp_path, policy, env):
+    if not os.environ.get(env):
+        pytest.skip(f"set {env}=1 (needs a CUDA GPU and a large checkpoint download)")
+    export = build_export(tmp_path, ["cam"], n_sequences=5, tasks=["open the box"] * 5)
+    out = tmp_path / "out"
+    files = [f"--{k}={v}" for k, v in local_files(export).items()]
+    training.main([*files, f"--model_output_directory={out}", "--arm=follower-arm", "--cameras=cam",
+                   f"--policy={policy}", "--steps=2", "--batch_size=1", "--image_size=224",
+                   "--extra='--policy.device=cuda --eval_steps=2 --log_freq=1 --save_freq=2 --num_workers=0'"])
+    assert (out / "model.safetensors").is_file()
+    assert math.isfinite(json.loads((out / "train_metadata.json").read_text())["final_loss"])
