@@ -44,6 +44,12 @@ def test_check_checkpoint_accepts_matching_base(tmp_path):
     training.check_checkpoint(args)
 
 
+def test_check_checkpoint_honors_extra_chunk_size(tmp_path):
+    args = parse_args([*DATA, "--policy=smolvla", f"--pretrained={checkpoint(tmp_path, type='smolvla', chunk_size=50)}",
+                       "--extra=--policy.chunk_size=100 --policy.n_action_steps=100"])
+    training.check_checkpoint(args)
+
+
 def test_check_checkpoint_without_base_is_a_noop():
     training.check_checkpoint(parse_args([*DATA, "--policy=act"]))  # would raise if it tried to read a base
 

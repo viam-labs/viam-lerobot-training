@@ -82,9 +82,10 @@ def check_checkpoint(args: argparse.Namespace) -> None:
     kind, want = config.get("type"), flags.get("--policy.type")
     if kind and want and kind != want:
         raise SystemExit(f"base checkpoint {base} is a {kind} checkpoint, but the policy is {want}")
-    steps, chunk = flags.get("--policy.n_action_steps"), config.get("chunk_size")
-    if steps and isinstance(chunk, int) and int(steps) > chunk:
-        raise SystemExit(f"--policy.n_action_steps={steps} exceeds the {base} chunk size ({chunk})")
+    steps = flags.get("--policy.n_action_steps")
+    chunk = flags.get("--policy.chunk_size") or config.get("chunk_size")  # the run's flags win over the base's
+    if steps and isinstance(chunk, (int, str)) and int(steps) > int(chunk):
+        raise SystemExit(f"--policy.n_action_steps={steps} exceeds the chunk size ({chunk}) of the run on {base}")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -117,10 +118,16 @@ def main(argv: list[str] | None = None) -> None:
         flags = train_flags(args, dataset_root=work / "dataset", output_dir=run_dir) + cloud.shm_workers()
         metrics_path = work / "metrics.jsonl"
         # The child runs `-m model.launch`; make `model` importable even when run from a checkout.
-        pythonpath = os.pathsep.join(p for p in (str(PACKAGE_DIR), os.environ.get("PYTHONPATH")) if p)
+        # Skipped when installed (production): a site-packages copy must not be shadowed.
+        installed = "site-packages" in PACKAGE_DIR.parts
+        pythonpath = os.pathsep.join(
+            p for p in (None if installed else str(PACKAGE_DIR), os.environ.get("PYTHONPATH")) if p)
         logger.info("lerobot-train %s", " ".join(flags))
-        subprocess.run(launch_cmd(gpus) + flags, check=True,
-                       env={**os.environ, "VIAM_METRICS_PATH": str(metrics_path), "PYTHONPATH": pythonpath})
+        try:
+            subprocess.run(launch_cmd(gpus) + flags, check=True,
+                           env={**os.environ, "VIAM_METRICS_PATH": str(metrics_path), "PYTHONPATH": pythonpath})
+        except subprocess.CalledProcessError as e:
+            raise SystemExit(f"lerobot-train exited {e.returncode}; see its output above") from e
         rows = read_rows(metrics_path)
         if not rows:
             raise SystemExit("training finished but logged no metrics: the ViamLogger seam is broken")
