@@ -1,0 +1,36 @@
+import pytest
+
+from model.args import parse_args
+
+BASE = ["--binary_data_file=b", "--tabular_data_file=t", "--sequences_file=s",
+        "--model_output_directory=o", "--arm=xarm", "--cameras='a b'"]
+
+
+def test_defaults():
+    a = parse_args(BASE)
+    assert a.arm == "xarm" and a.cameras == ["a", "b"] and a.grippers == []
+    assert a.policy == "act" and a.extra == [] and a.fps == 10
+    assert a.pretrained is None and a.steps is None and a.batch_size is None
+
+
+def test_extra_is_split_and_unquoted():
+    a = parse_args(BASE + ["--extra='--policy.chunk_size=50 --save_freq=100'"])
+    assert a.extra == ["--policy.chunk_size=50", "--save_freq=100"]
+
+
+def test_one_gripper_is_accepted():
+    assert parse_args(BASE + ["--grippers=g"]).grippers == ["g"]
+
+
+@pytest.mark.parametrize("bad, msg", [
+    (["--arm='l r'"], "one arm"),
+    (["--grippers='g1 g2'"], "at most one gripper"),
+    (["--action_source=xarm"], "must differ"),
+    (["--action_source=leader", "--grippers=g"], "arm-only"),
+    (["--polciy=act"], "unrecognized"),
+    (["--extra=--save_checkpoint=false"], "save_checkpoint"),
+])
+def test_bad_args_exit_2(bad, msg, capsys):
+    with pytest.raises(SystemExit) as e:
+        parse_args(BASE + bad)
+    assert e.value.code == 2 and msg in capsys.readouterr().err
