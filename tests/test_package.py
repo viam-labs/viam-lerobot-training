@@ -1,6 +1,7 @@
 import json
 
 import pytest
+import torch
 
 from model.package import package
 
@@ -13,6 +14,7 @@ def make_run(tmp_path, *, peft=False):
     if peft:
         (pm / "adapter_config.json").write_text(json.dumps({"base_model_name_or_path": "base"}))
     (pm / "policy_preprocessor.json").write_text("{}")
+    (pm / "train_config.json").write_text("{}"); (pm / "README.md").write_text("x")
     (step / "training_state").mkdir(); (step / "training_state" / "optimizer_state.safetensors").write_bytes(b"x")
     (tmp_path / "run" / "checkpoints" / "last").symlink_to("000004")
     ds = tmp_path / "ds" / "meta"; ds.mkdir(parents=True)
@@ -28,6 +30,16 @@ def test_packages_last_checkpoint_and_info_json(tmp_path):
     assert json.loads((out / "meta" / "info.json").read_text()) == {"fps": 10}
     assert not any("training_state" in str(p) or "optimizer" in p.name for p in out.rglob("*"))
     assert not any(p.is_symlink() for p in out.rglob("*"))
+    assert not (out / "train_config.json").exists() and not (out / "README.md").exists()
+
+
+def test_missing_info_json_fails_before_packaging(tmp_path):
+    run, ds = make_run(tmp_path, peft=True)
+    (ds / "meta" / "info.json").unlink()
+    out = tmp_path / "out"; out.mkdir()
+    with pytest.raises(SystemExit, match="no meta/info.json"):
+        package(run, ds, out)
+    assert not any(out.iterdir())
 
 
 def test_peft_checkpoint_is_merged(tmp_path, monkeypatch):
@@ -41,10 +53,11 @@ def test_peft_checkpoint_is_merged(tmp_path, monkeypatch):
 
 
 def test_missing_last_checkpoint_fails_clearly(tmp_path):
-    run = tmp_path / "run"; (run / "checkpoints").mkdir(parents=True)
+    run, ds = make_run(tmp_path)
+    (run / "checkpoints" / "last").unlink()
     out = tmp_path / "out"; out.mkdir()
     with pytest.raises(SystemExit, match=str(run)):
-        package(run, tmp_path / "ds", out)
+        package(run, ds, out)
 
 
 @pytest.mark.lerobot
@@ -77,4 +90,7 @@ def test_peft_run_is_merged_into_a_loadable_plain_checkpoint(tmp_path):
     from lerobot.configs.policies import PreTrainedConfig
     from lerobot.policies.factory import get_policy_class
     cfg = PreTrainedConfig.from_pretrained(out)
-    get_policy_class(cfg.type).from_pretrained(out, config=cfg)
+    got = get_policy_class(cfg.type).from_pretrained(out, config=cfg)
+    base = get_policy_class("act").from_pretrained(run1 / "checkpoints/last/pretrained_model")
+    k = next(n for n, _ in got.named_parameters() if "linear1.weight" in n)
+    assert not torch.equal(dict(base.named_parameters())[k], dict(got.named_parameters())[k])
