@@ -86,7 +86,7 @@ docker buildx build --platform linux/amd64 -f container/Dockerfile \
   --secret id=hf_token,src=$HOME/.cache/huggingface/token \
   -t docker.io/<user>/viam-lerobot-training:<version>-<n> --push .
 viam train containers register --uri=docker.io/<user>/viam-lerobot-training:<version>-<n> \
-  --description="LeRobot 02655292c training" --org-id=<org>
+  --description="LeRobot 02655292c training" --org-id=<org-id>
 ```
 
 Override `--build-arg LEROBOT_REF=<commit>` or `CONVERTER_REF=<commit>` to change the pinned LeRobot or
@@ -140,5 +140,9 @@ Deploy the trained model as an ML model package for the `viam-labs:vla:policy` s
   "task": "open the box"
 }
 ```
+
+List-form `cameras` and an omitted `state_joint_indices` need a `viam-labs:vla` module release that includes the
+`meta/info.json` wiring (the release after 0.3.0). Older module versions need the explicit `{feature_key: camera}` map
+and `state_joint_indices` (`[0 .. state_dim-1]`).
 
 For a VLA model, `{"command": "start", "task": "close the box"}` overrides the configured `task`.
