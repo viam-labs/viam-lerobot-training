@@ -1,0 +1,80 @@
+import json
+
+import pytest
+
+from model.package import package
+
+
+def make_run(tmp_path, *, peft=False):
+    step = tmp_path / "run" / "checkpoints" / "000004"
+    pm = step / "pretrained_model"; pm.mkdir(parents=True)
+    (pm / "config.json").write_text(json.dumps({"type": "act"}))
+    (pm / ("adapter_model.safetensors" if peft else "model.safetensors")).write_bytes(b"w")
+    if peft:
+        (pm / "adapter_config.json").write_text(json.dumps({"base_model_name_or_path": "base"}))
+    (pm / "policy_preprocessor.json").write_text("{}")
+    (step / "training_state").mkdir(); (step / "training_state" / "optimizer_state.safetensors").write_bytes(b"x")
+    (tmp_path / "run" / "checkpoints" / "last").symlink_to("000004")
+    ds = tmp_path / "ds" / "meta"; ds.mkdir(parents=True)
+    (ds / "info.json").write_text(json.dumps({"fps": 10}))
+    return tmp_path / "run", tmp_path / "ds"
+
+
+def test_packages_last_checkpoint_and_info_json(tmp_path):
+    run, ds = make_run(tmp_path)
+    out = tmp_path / "out"; out.mkdir()
+    package(run, ds, out)
+    assert {p.name for p in out.iterdir()} >= {"config.json", "model.safetensors", "policy_preprocessor.json", "meta"}
+    assert json.loads((out / "meta" / "info.json").read_text()) == {"fps": 10}
+    assert not any("training_state" in str(p) or "optimizer" in p.name for p in out.rglob("*"))
+    assert not any(p.is_symlink() for p in out.rglob("*"))
+
+
+def test_peft_checkpoint_is_merged(tmp_path, monkeypatch):
+    run, ds = make_run(tmp_path, peft=True)
+    out = tmp_path / "out"; out.mkdir()
+    merged = []
+    monkeypatch.setattr("model.package.merge_adapter", lambda src, dst: merged.append((src, dst)))
+    package(run, ds, out)
+    assert merged and merged[0][0].name == "pretrained_model"
+    assert not (out / "adapter_model.safetensors").exists()
+
+
+def test_missing_last_checkpoint_fails_clearly(tmp_path):
+    run = tmp_path / "run"; (run / "checkpoints").mkdir(parents=True)
+    out = tmp_path / "out"; out.mkdir()
+    with pytest.raises(SystemExit, match=str(run)):
+        package(run, tmp_path / "ds", out)
+
+
+@pytest.mark.lerobot
+def test_peft_run_is_merged_into_a_loadable_plain_checkpoint(tmp_path):
+    from test_launch import convert, launch
+
+    ds = convert(tmp_path)
+    shrink = ["--policy.push_to_hub=false", "--policy.device=cpu",
+              "--policy.pretrained_backbone_weights=null", "--policy.dim_model=64",
+              "--policy.n_encoder_layers=1", "--policy.chunk_size=10", "--policy.n_action_steps=10",
+              "--dataset.repo_id=viam/dataset", f"--dataset.root={ds}", "--batch_size=2",
+              "--num_workers=0", "--log_freq=1"]
+    run1 = tmp_path / "run1"
+    r = launch(["--policy.type=act", *shrink, f"--output_dir={run1}", "--steps=2", "--save_freq=2"],
+               tmp_path / "m1.jsonl")
+    assert r.returncode == 0, r.stderr[-4000:]
+    run2 = tmp_path / "run2"
+    r = launch(["--policy.type=act", f"--policy.pretrained_path={run1 / 'checkpoints/last/pretrained_model'}",
+                "--peft.method_type=LORA", "--peft.r=4", '--peft.target_modules=["linear1","linear2"]',
+                *shrink, f"--output_dir={run2}", "--steps=2", "--save_freq=2"], tmp_path / "m2.jsonl")
+    assert r.returncode == 0, r.stderr[-4000:]
+    assert (run2 / "checkpoints/last/pretrained_model/adapter_config.json").exists()
+
+    out = tmp_path / "out"; out.mkdir()
+    package(run2, ds, out)
+    assert json.loads((out / "config.json").read_text())["use_peft"] is False
+    assert (out / "model.safetensors").exists()
+    assert not list(out.glob("adapter_*"))
+
+    from lerobot.configs.policies import PreTrainedConfig
+    from lerobot.policies.factory import get_policy_class
+    cfg = PreTrainedConfig.from_pretrained(out)
+    get_policy_class(cfg.type).from_pretrained(out, config=cfg)
