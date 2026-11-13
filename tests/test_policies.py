@@ -1,0 +1,70 @@
+from types import SimpleNamespace
+
+import pytest
+
+from model.policies import CURATED, train_flags
+
+
+def args(**kw):
+    base = dict(policy="act", pretrained=None, steps=None, batch_size=None, extra=[])
+    return SimpleNamespace(**{**base, **kw})
+
+
+def flag(flags, key):
+    hits = [f.split("=", 1)[1] for f in flags if f.split("=", 1)[0] == key]
+    assert len(hits) <= 1, f"{key} appears {len(hits)} times"
+    return hits[0] if hits else None
+
+
+def test_fixed_flags_are_always_present():
+    f = train_flags(args(), dataset_root="/d", output_dir="/o")
+    assert flag(f, "--dataset.repo_id") == "viam/dataset"
+    assert flag(f, "--dataset.root") == "/d"
+    assert flag(f, "--output_dir") == "/o"
+    assert flag(f, "--policy.push_to_hub") == "false"
+    assert flag(f, "--trackio.enable") == "true"
+    assert flag(f, "--eval_steps") is not None and flag(f, "--dataset.eval_split") is not None
+
+
+def test_extra_wins_over_curated_and_common_args():
+    f = train_flags(args(policy="smolvla", steps=10, extra=["--steps=99", "--policy.chunk_size=30"]),
+                    dataset_root="/d", output_dir="/o")
+    assert flag(f, "--steps") == "99"
+    assert flag(f, "--policy.chunk_size") == "30"
+    assert flag(f, "--policy.path") == "lerobot/smolvla_base"
+
+
+def test_pretrained_replaces_the_curated_base_whichever_flag_it_uses():
+    assert flag(train_flags(args(policy="smolvla", pretrained="me/ckpt"), dataset_root="/d", output_dir="/o"),
+                "--policy.path") == "me/ckpt"
+    assert flag(train_flags(args(policy="cosmos3", pretrained="me/c3"), dataset_root="/d", output_dir="/o"),
+                "--policy.pretrained_path") == "me/c3"
+
+
+def test_uncurated_type_passes_through():
+    f = train_flags(args(policy="xvla"), dataset_root="/d", output_dir="/o")
+    assert flag(f, "--policy.type") == "xvla"
+
+
+def test_cosmos3_entries_follow_lerobot_docs():
+    for name, kind in (("cosmos3", "cosmos3_nano"), ("cosmos3_edge", "cosmos3_edge")):
+        f = CURATED[name]
+        assert f["--policy.type"] == kind
+        assert f["--policy.load_action_modules"] == "false"
+        assert f["--accelerator.mixed_precision"] == "bf16"
+
+
+@pytest.mark.lerobot
+@pytest.mark.parametrize("policy", CURATED)
+def test_every_flag_parses_with_lerobots_config(policy):
+    import draccus
+    import lerobot.policies  # noqa: F401  registers the policy config choices
+    from lerobot.configs.train import TrainPipelineConfig
+
+    argv = train_flags(args(policy=policy), dataset_root="/d", output_dir="/o")
+    # lerobot's parser.wrap strips `--policy.path` (a Hub download resolved in validate()), so
+    # offline we swap it for the policy type, which is what the base checkpoint's config holds.
+    kind = CURATED[policy].get("--policy.type", policy)
+    argv = [f"--policy.type={kind}" if f.startswith("--policy.path=") else f for f in argv]
+    cfg = draccus.parse(config_class=TrainPipelineConfig, args=argv)
+    assert cfg.dataset.eval_split == 0.1 and cfg.eval_steps == 1000
