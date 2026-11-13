@@ -1,0 +1,141 @@
+"""Viam custom training script: sequence dataset -> LeRobot dataset -> lerobot-train -> checkpoint.
+
+Viam runs `python3 -m model.training` with the dataset file args plus custom --key=value args.
+Everything in --model_output_directory is published as the model version.
+"""
+
+from __future__ import annotations
+
+import argparse
+import faulthandler
+import json
+import logging
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from importlib import metadata
+from pathlib import Path
+
+from model import cloud
+from model.args import parse_args
+from model.metrics import METRICS_FILE, model_metrics, read_rows, summarize
+from model.package import package
+from model.policies import DATASET_REPO_ID, train_flags
+
+logger = logging.getLogger("lerobot-training")
+PACKAGE_DIR = Path(__file__).resolve().parents[1]  # the dir holding `model/`
+
+
+def versions() -> dict[str, str]:
+    out = {}
+    for name in ("lerobot", "viam-sequence-to-lerobot", "torch"):
+        dist = metadata.distribution(name)
+        commit = json.loads(dist.read_text("direct_url.json") or "{}").get("vcs_info", {}).get("commit_id")
+        out[name] = f"{dist.version}+{commit[:12]}" if commit else dist.version
+    return out
+
+
+def launch_cmd(gpus: int) -> list[str]:
+    if gpus > 1:
+        return ["accelerate", "launch", f"--num_processes={gpus}", "-m", "model.launch"]
+    return [sys.executable, "-m", "model.launch"]
+
+
+def convert(args: argparse.Namespace, export_dir: Path, dataset_root: Path):
+    """Convert the Viam export into a LeRobot v3 dataset at dataset_root (must not exist)."""
+    # Imported here: lerobot must not load before logging is configured (converter's streaming.py).
+    from viam_sequence_to_lerobot.convert import ConversionConfig, convert as run
+
+    return run(ConversionConfig(
+        export_dir=export_dir, output_root=dataset_root, repo_id=DATASET_REPO_ID,
+        task=args.task or None, camera_components=tuple(args.cameras), arm_components=(args.arm,),
+        grippers=tuple(args.grippers), gripper_key=args.gripper_key,
+        action_arm=None if args.action_source == "next_state" else args.action_source,
+        fps=args.fps, image_size=args.image_size, vcodec=args.vcodec, workers=args.workers,
+    ))
+
+
+def checkpoint_config(base: str) -> dict:
+    """A checkpoint's parsed config.json, from a local directory or the Hub."""
+    try:
+        local = Path(base)
+        if local.is_dir():
+            config = local / "config.json"
+        else:
+            from huggingface_hub import hf_hub_download
+
+            config = Path(hf_hub_download(base, "config.json"))
+        return json.loads(config.read_text())
+    except Exception as exc:
+        raise SystemExit(f"Cannot read config.json for the base checkpoint {base}: {exc}") from exc
+
+
+def check_checkpoint(args: argparse.Namespace) -> None:
+    """Fail before the slow conversion if the base checkpoint or n_action_steps is unusable."""
+    flags = dict(f.partition("=")[::2] for f in train_flags(args, dataset_root="-", output_dir="-"))
+    base = flags.get("--policy.pretrained_path") or flags.get("--policy.path")
+    if not base:
+        return
+    config = checkpoint_config(base)
+    kind, want = config.get("type"), flags.get("--policy.type")
+    if kind and want and kind != want:
+        raise SystemExit(f"base checkpoint {base} is a {kind} checkpoint, but the policy is {want}")
+    steps, chunk = flags.get("--policy.n_action_steps"), config.get("chunk_size")
+    if steps and isinstance(chunk, int) and int(steps) > chunk:
+        raise SystemExit(f"--policy.n_action_steps={steps} exceeds the {base} chunk size ({chunk})")
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    faulthandler.enable()
+    start = time.monotonic()
+    gpus = cloud.gpu_count_and_diagnostics()
+    args.vcodec = cloud.choose_vcodec(args.vcodec)
+    if args.workers is None and args.image_size:
+        args.workers = max(1, (os.cpu_count() or 2) // 2)
+    pkg_versions = versions()  # up front: a missing package must not throw away a finished run
+    out = args.model_output_directory
+    out.mkdir(parents=True, exist_ok=True)
+    cloud.check_components(args)  # pre-flight: reads only the Parquet files
+    check_checkpoint(args)        # pre-flight: before the slow conversion
+    with tempfile.TemporaryDirectory(prefix="lerobot-") as tmp:
+        work = Path(tmp)
+        export_dir = cloud.resolve_export_dir(args, work)
+        try:
+            summary = convert(args, export_dir, work / "dataset")
+        except ValueError as exc:
+            # load_export silently drops images whose files are missing, so a misplaced
+            # binary_data/ only shows up here, as every sequence lacking camera frames.
+            if not str(exc).startswith("No convertible episodes"):
+                raise
+            raise SystemExit(f"{exc}\nIf every sequence reports 'no frames from camera', check that "
+                             "binary_data/ sits next to the Parquet files.") from exc
+        run_dir = work / "run"  # must not exist: lerobot-train refuses an existing output_dir
+        flags = train_flags(args, dataset_root=work / "dataset", output_dir=run_dir) + cloud.shm_workers()
+        metrics_path = work / "metrics.jsonl"
+        # The child runs `-m model.launch`; make `model` importable even when run from a checkout.
+        pythonpath = os.pathsep.join(p for p in (str(PACKAGE_DIR), os.environ.get("PYTHONPATH")) if p)
+        logger.info("lerobot-train %s", " ".join(flags))
+        subprocess.run(launch_cmd(gpus) + flags, check=True,
+                       env={**os.environ, "VIAM_METRICS_PATH": str(metrics_path), "PYTHONPATH": pythonpath})
+        rows = read_rows(metrics_path)
+        if not rows:
+            raise SystemExit("training finished but logged no metrics: the ViamLogger seam is broken")
+        package(run_dir, work / "dataset", out)
+    (out / METRICS_FILE).write_text(json.dumps(model_metrics(rows)))
+    meta = {
+        "policy": args.policy, "flags": flags, **summarize(rows),
+        "episodes": summary.episodes_written, "frames": summary.frames_written,
+        "skipped_sequences": len(summary.skipped), "tasks": sorted(summary.tasks_written),
+        "device": "cuda" if gpus else "cpu", "gpus": gpus,
+        "wall_time_s": round(time.monotonic() - start), "versions": pkg_versions,
+    }
+    (out / "train_metadata.json").write_text(json.dumps(meta, indent=2) + "\n")
+    logger.info("Done: %s", json.dumps({k: v for k, v in meta.items() if k not in ("flags", "versions")}))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,79 @@
+import json
+import math
+import sys
+import time
+
+import pytest
+
+from export_fixture import build_export, local_files
+from model import training
+from model.args import parse_args
+
+DATA = ["--binary_data_file=b", "--tabular_data_file=t", "--sequences_file=s", "--model_output_directory=o",
+        "--arm=follower-arm", "--cameras=cam"]
+TINY_ACT = ("--policy.device=cpu --policy.pretrained_backbone_weights=null --policy.dim_model=64 "
+            "--policy.n_encoder_layers=1 --policy.chunk_size=10 --policy.n_action_steps=10 --num_workers=0")
+
+
+def checkpoint(tmp_path, **config):
+    (tmp_path / "config.json").write_text(json.dumps(config))
+    return str(tmp_path)
+
+
+def test_launch_cmd():
+    assert training.launch_cmd(1) == [sys.executable, "-m", "model.launch"]
+    assert training.launch_cmd(2) == ["accelerate", "launch", "--num_processes=2", "-m", "model.launch"]
+
+
+def test_check_checkpoint_rejects_type_mismatch(tmp_path):
+    args = parse_args([*DATA, "--policy=smolvla", f"--pretrained={checkpoint(tmp_path, type='pi0', chunk_size=50)}"])
+    with pytest.raises(SystemExit, match="pi0 checkpoint"):
+        training.check_checkpoint(args)
+
+
+def test_check_checkpoint_rejects_oversized_n_action_steps(tmp_path):
+    args = parse_args([*DATA, "--policy=smolvla", f"--pretrained={checkpoint(tmp_path, type='smolvla', chunk_size=50)}",
+                       "--extra=--policy.n_action_steps=60"])
+    with pytest.raises(SystemExit, match="exceeds"):
+        training.check_checkpoint(args)
+
+
+def test_check_checkpoint_accepts_matching_base(tmp_path):
+    args = parse_args([*DATA, "--policy=smolvla", f"--pretrained={checkpoint(tmp_path, type='smolvla', chunk_size=50)}",
+                       "--extra=--policy.n_action_steps=50"])
+    training.check_checkpoint(args)
+
+
+def test_check_checkpoint_without_base_is_a_noop():
+    training.check_checkpoint(parse_args([*DATA, "--policy=act"]))  # would raise if it tried to read a base
+
+
+def test_no_convertible_episodes_hint(monkeypatch, tmp_path):
+    export = build_export(tmp_path, ["cam"], n_sequences=1)
+    monkeypatch.setattr(training, "convert", lambda *a: (_ for _ in ()).throw(ValueError("No convertible episodes found ...")))
+    monkeypatch.setattr(training.cloud, "gpu_count_and_diagnostics", lambda: 0)
+    files = [f"--{k}={v}" for k, v in local_files(export).items() if k != "model_output_directory"]
+    with pytest.raises(SystemExit, match="binary_data/"):
+        training.main([*files, f"--model_output_directory={tmp_path / 'out'}", "--arm=follower-arm", "--cameras=cam"])
+
+
+@pytest.mark.lerobot
+def test_end_to_end_act(tmp_path):
+    export = build_export(tmp_path, ["cam"], n_sequences=5)
+    out = tmp_path / "out"
+    files = [f"--{k}={v}" for k, v in local_files(export).items()]
+    t0 = time.monotonic()
+    training.main([*files, f"--model_output_directory={out}", "--arm=follower-arm", "--cameras=cam",
+                   "--policy=act", "--steps=4", "--batch_size=2", "--image_size=64",
+                   f"--extra='{TINY_ACT} --eval_steps=2 --log_freq=1 --save_freq=4'"])
+    print(f"smoke runtime: {time.monotonic() - t0:.1f}s")
+    for name in ("config.json", "model.safetensors", "meta/info.json", "model_metrics.json"):
+        assert (out / name).is_file(), name
+    metrics = json.loads((out / "model_metrics.json").read_text())
+    assert "loss" in metrics and all(isinstance(v, list) and v for v in metrics.values())
+    meta = json.loads((out / "train_metadata.json").read_text())
+    assert math.isfinite(meta["final_loss"])
+    assert meta["episodes"] == 5 and meta["policy"] == "act"
+    assert "02655292c" in meta["versions"]["lerobot"]
+    assert not any(p.is_symlink() for p in out.rglob("*"))
+    assert not any("training_state" in p.parts for p in out.rglob("*"))
