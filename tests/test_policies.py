@@ -52,6 +52,10 @@ def test_no_curated_entry_uses_policy_path():
     assert all("--policy.path" not in entry for entry in CURATED.values())
 
 
+def test_smolvla_does_not_pin_load_vlm_weights():
+    assert "--policy.load_vlm_weights" not in CURATED["smolvla"]
+
+
 def test_bare_extra_flag_stays_bare():
     f = train_flags(args(extra=["--resume", "--steps=5"]), dataset_root="/d", output_dir="/o")
     assert "--resume" in f and "--resume=" not in f

@@ -41,7 +41,8 @@ CURATED: dict[str, dict[str, str]] = {
         "--policy.type": "smolvla",
         "--policy.pretrained_path": "lerobot/smolvla_base",
         "--policy.pad_language_to": "max_length",  # smolvla_base stores max_length; class default is longest
-        "--policy.load_vlm_weights": "true",  # smolvla_base stores true; class default is false
+        # load_vlm_weights stays at the class default (false): pretrained_path supplies every weight, and true
+        # would download SmolVLM2 (~1 GB) only to overwrite it -- here and on every later load of the trained checkpoint.
     },
     "pi0": {"--policy.type": "pi0", "--policy.pretrained_path": "lerobot/pi0_base"},
     # LoRA: a full pi05 fine-tune does not fit one 40 GB GPU. package.py merges the adapter.
