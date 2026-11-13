@@ -1,0 +1,4 @@
+pyarrow
+pytest>=8
+numpy
+pillow
