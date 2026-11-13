@@ -1,1 +1,144 @@
-Viam custom training script: Viam sequence dataset → LeRobot → lerobot-train → checkpoint for viam-labs:vla:policy. Full docs to follow.
+# LeRobot training for Viam
+
+A Viam custom training script (`lerobot-training/`) that trains a [LeRobot](https://github.com/huggingface/lerobot)
+policy from a Viam **sequence dataset**, for the `viam-labs:vla:policy` module. Pipeline: sequence dataset,
+LeRobot dataset (via `viam-sequence-to-lerobot`), `lerobot-train`, checkpoint. LeRobot is pinned to commit
+`02655292c` in the container.
+
+## 1. Record demonstrations
+
+Configure the [capture control sensor](https://docs.viam.com/data/capture-sync/capture-on-demand/) with:
+- each camera on `GetImages`;
+- the follower arm on `JointPositions`;
+- optionally one gripper on `DoCommand`, with a fixed `docommand_input` whose response holds its position as a number (under `position` unless you set `gripper_key`). Make it a percentage of the gripper's travel (0-100), not raw driver units: the value is trained on unscaled;
+- optionally, a teleop leader arm on `JointPositions`.
+
+Use the same frequency for all of them, e.g. 10 Hz. Every frame needs a reading from every component within 50 ms. Call
+`start_capture` with `{"tags": ["cmd:<instruction>"]}` (or `task:<instruction>`) at the start of each
+demonstration and `stop_capture` at the end. Each pair becomes one sequence, and each sequence becomes one
+training episode. Add the sequences to a sequence dataset.
+
+Give each task its own instruction, e.g. `cmd:open the box`. VLA policies (smolvla, pi0, pi05, cosmos3) learn one
+policy that follows whichever instruction it is given; ACT and diffusion ignore the text and blend every task into one behavior.
+
+## 2. Custom arguments
+
+| arg | default | meaning |
+|---|---|---|
+| `arm` | required | the one follower arm component (the controller drives one arm) |
+| `grippers` | unset | at most one gripper, captured with `DoCommand` |
+| `gripper_key` | `position` | numeric field of the gripper's `DoCommand` response |
+| `cameras` | required | space-separated camera components; the first is the frame clock |
+| `action_source` | `next_state` | or a leader arm component whose `JointPositions` is the action (arm-only: not with a gripper) |
+| `fps` | `10` | must match the capture `frequency_hz` |
+| `image_size` | unset | downscale the longest image side. `224` makes jobs much faster |
+| `vcodec` | `auto` | `auto` uses the first hardware encoder that works on the machine, else software |
+| `workers` | half the cores with `image_size` | conversion processes; otherwise the converter's choice |
+| `task` | unset | instruction for sequences without a `cmd:` or `task:` tag |
+| `policy` | `act` | a curated name (below) or any LeRobot policy type |
+| `pretrained` | the curated base | checkpoint to fine-tune (Hugging Face id or directory); the job downloads it |
+| `steps` | LeRobot's | training steps |
+| `batch_size` | LeRobot's | per device |
+| `extra` | unset | raw `lerobot-train` flags, applied last, e.g. `extra="'--policy.chunk_size=50 --policy.n_action_steps=50'"`. `--save_checkpoint` is rejected |
+
+Every run holds out 10% of episodes and reports `eval_loss` next to the training loss.
+
+### Curated policies
+
+| `policy` | base checkpoint | notes |
+|---|---|---|
+| `act` | none (trained from scratch, ImageNet ResNet18 backbone) | ignores task text |
+| `diffusion` | none | ignores task text |
+| `smolvla` | `lerobot/smolvla_base` | loads SmolVLM2 weights (cached in the image) |
+| `pi0` | `lerobot/pi0_base` | |
+| `pi05` | `lerobot/pi05_base` | LoRA (rank 32): a full fine-tune does not fit one 40 GB GPU; the adapter is merged at packaging |
+| `cosmos3` | `lerobot/Cosmos3-Nano` | policy type `cosmos3_nano`; bf16, gradient checkpointing |
+| `cosmos3_edge` | `lerobot/Cosmos3-Edge` | policy type `cosmos3_edge` |
+
+`evo1` is not curated: its recipe is two-stage (stage 1 from `--policy.type=evo1`, stage 2 from the stage-1
+output) and there is no released LeRobot-format base checkpoint. Use `policy=evo1` with `extra` for the flags you need,
+e.g. `policy=evo1,extra="'--policy.pretrained_path=<stage1-output> ...'"`. Any other LeRobot policy type works the same way.
+
+## 3. Run locally
+
+```sh
+viam dataset export --dataset-id=<id> --destination=export/
+cd export && unzip *.zip && cd ..    # parquets must sit next to binary_data/
+docker run --rm --platform linux/amd64 --shm-size=2g -v "$PWD":/work -w /work \
+  -e PYTHONPATH=/work/lerobot-training <image> python3 -m model.training \
+  --binary_data_file=export/binary_data.parquet --tabular_data_file=export/tabular_data.parquet \
+  --sequences_file=export/sequences.parquet --model_output_directory=out \
+  --arm=follower-arm --cameras="overhead-cam wrist-cam" --image_size=224 --steps=2000
+```
+
+`viam training-script test-local` does not support sequence datasets.
+
+Build a local `<image>` with
+`docker buildx build --platform linux/amd64 -f container/Dockerfile --secret id=hf_token,src=$HOME/.cache/huggingface/token -t viam-lerobot-training:dev --load .`
+
+Tests: `pip install -r requirements-dev.txt`, then `python -m pytest -q`. Tests marked `lerobot` need LeRobot installed
+(`requirements-lerobot.txt`, or the container); the end-to-end smoke test trains a tiny ACT on CPU in about 10 s.
+
+## 4. Build and register the container
+
+```sh
+docker buildx build --platform linux/amd64 -f container/Dockerfile \
+  --secret id=hf_token,src=$HOME/.cache/huggingface/token \
+  -t docker.io/<user>/viam-lerobot-training:<version>-<n> --push .
+viam train containers register --uri=docker.io/<user>/viam-lerobot-training:<version>-<n> \
+  --description="LeRobot 02655292c training" --org-id=<org>
+```
+
+Override `--build-arg LEROBOT_REF=<commit>` or `CONVERTER_REF=<commit>` to change the pinned LeRobot or
+`viam-sequence-to-lerobot` commits. The Docker Hub repo must be public. Never re-push a tag that's already registered; bump `<n>` instead.
+
+Building needs a Hugging Face token (from `hf auth login`) whose account has accepted the terms of
+`google/paligemma-3b-pt-224`; the image redistributes that tokenizer under the Gemma Terms of Use,
+included at `/opt/licenses/GEMMA_TERMS.txt`.
+
+## 5. Upload and train
+
+```sh
+COPYFILE_DISABLE=1 tar --exclude=__pycache__ -czf lerobot-training.tar.gz lerobot-training/
+viam training-script upload --path=lerobot-training.tar.gz --org-id=<org-id> \
+  --script-name=lerobot-training --version=1 --type=robot_policy \
+  --framework=registry --module-resource=viam-labs:vla:policy \
+  --url=<repo-url>
+# Once, to describe the script in the registry (update requires --visibility):
+viam training-script update --org-id=<org-id> --script-name=lerobot-training --visibility=private \
+  --framework=registry --module-resource=viam-labs:vla:policy \
+  --description="Train LeRobot policies on a Viam sequence dataset."
+viam train submit custom from-registry --dataset-id=<dataset-id> --org-id=<org-id> \
+  --model-name=<name> --model-version=1 --version=1 \
+  --script-name=<org-id>:lerobot-training --container-id=<container-id> \
+  --args=arm=follower-arm,cameras="'overhead-cam wrist-cam'",image_size=224,policy=act
+viam train logs --job-id=<job-id>
+```
+
+Re-uploading the script? Bump `--version` on upload and submit together. `--module-resource` needs
+`--framework=registry`, which deploys the trained model together with the policy module.
+Run the job in the dataset's org: reading another org's images fails with `OSError: [Errno 5]` on `/gcs/...`.
+
+### Outputs
+
+Everything in `--model_output_directory` is published as the model version:
+`config.json`, `model.safetensors`, the pre/post-processor files, `meta/info.json` (what the controller reads to
+infer `cameras` and `state_joint_indices`), `train_metadata.json` (flags, final losses, episode and frame counts, versions)
+and `model_metrics.json` (charted on the job page).
+
+## Module config
+
+Deploy the trained model as an ML model package for the `viam-labs:vla:policy` service, then pair it with a
+`viam-labs:vla:controller` (see the [module README](https://github.com/viam-labs/viam-vla-inference-service)).
+`cameras` is a list and `state_joint_indices` is omitted: the controller infers both from the model's `meta/info.json`.
+
+```json
+{
+  "policy_service": "vla-policy",
+  "arm": "follower-arm",
+  "cameras": ["overhead-cam", "wrist-cam"],
+  "task": "open the box"
+}
+```
+
+For a VLA model, `{"command": "start", "task": "close the box"}` overrides the configured `task`.
