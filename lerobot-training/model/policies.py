@@ -30,13 +30,27 @@ _COSMOS3 = {
 # evo1 is deliberately not curated: its docs (evo1.mdx) are a two-stage recipe (stage1 from
 # --policy.type=evo1, then stage2 from the stage1 output) with no released LeRobot-format base
 # checkpoint. Use policy=evo1 plus --extra for it.
+# VLA bases use --policy.type + --policy.pretrained_path, never --policy.path: path keeps the base's
+# input_features (e.g. smolvla camera1..3), pretrained_path takes them from the dataset
+# (pi05.mdx:233-239). pretrained_path starts from class defaults, so the fields where a base's
+# config.json differs from them (architecture / preprocessing) are pinned explicitly below.
 CURATED: dict[str, dict[str, str]] = {
     "act": {"--policy.type": "act"},
     "diffusion": {"--policy.type": "diffusion"},
-    "smolvla": {"--policy.path": "lerobot/smolvla_base"},
-    "pi0": {"--policy.path": "lerobot/pi0_base"},
+    "smolvla": {
+        "--policy.type": "smolvla",
+        "--policy.pretrained_path": "lerobot/smolvla_base",
+        "--policy.pad_language_to": "max_length",  # smolvla_base stores max_length; class default is longest
+        "--policy.load_vlm_weights": "true",  # smolvla_base stores true; class default is false
+    },
+    "pi0": {"--policy.type": "pi0", "--policy.pretrained_path": "lerobot/pi0_base"},
     # LoRA: a full pi05 fine-tune does not fit one 40 GB GPU. package.py merges the adapter.
-    "pi05": {"--policy.path": "lerobot/pi05_base", "--peft.method_type": "LORA", "--peft.r": "32"},
+    "pi05": {
+        "--policy.type": "pi05",
+        "--policy.pretrained_path": "lerobot/pi05_base",
+        "--peft.method_type": "LORA",
+        "--peft.r": "32",
+    },
     "cosmos3": {"--policy.type": "cosmos3_nano", "--policy.pretrained_path": "lerobot/Cosmos3-Nano", **_COSMOS3},
     "cosmos3_edge": {"--policy.type": "cosmos3_edge", "--policy.pretrained_path": "lerobot/Cosmos3-Edge", **_COSMOS3},
 }
@@ -44,11 +58,11 @@ CURATED: dict[str, dict[str, str]] = {
 BASE_FLAGS = ("--policy.path", "--policy.pretrained_path")
 
 
-def _as_dict(flags: list[str]) -> dict[str, str]:
+def _as_dict(flags: list[str]) -> dict[str, str | None]:
     out = {}
     for f in flags:
-        key, _, value = f.partition("=")
-        out[key] = value
+        key, eq, value = f.partition("=")
+        out[key] = value if eq else None  # a bare `--foo` stays bare
     return out
 
 
@@ -61,11 +75,11 @@ def train_flags(args, *, dataset_root, output_dir) -> list[str]:
         **CURATED.get(args.policy, {"--policy.type": args.policy}),
     }
     if args.pretrained:
-        base = next((k for k in BASE_FLAGS if k in flags), "--policy.path")
+        base = next((k for k in BASE_FLAGS if k in flags), "--policy.pretrained_path")
         flags[base] = args.pretrained
     if args.steps is not None:
         flags["--steps"] = str(args.steps)
     if args.batch_size is not None:
         flags["--batch_size"] = str(args.batch_size)
     flags.update(_as_dict(args.extra))
-    return [f"{k}={v}" for k, v in flags.items()]
+    return [k if v is None else f"{k}={v}" for k, v in flags.items()]

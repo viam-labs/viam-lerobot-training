@@ -31,14 +31,30 @@ def test_extra_wins_over_curated_and_common_args():
                     dataset_root="/d", output_dir="/o")
     assert flag(f, "--steps") == "99"
     assert flag(f, "--policy.chunk_size") == "30"
-    assert flag(f, "--policy.path") == "lerobot/smolvla_base"
+    assert flag(f, "--policy.pretrained_path") == "lerobot/smolvla_base"
 
 
 def test_pretrained_replaces_the_curated_base_whichever_flag_it_uses():
     assert flag(train_flags(args(policy="smolvla", pretrained="me/ckpt"), dataset_root="/d", output_dir="/o"),
-                "--policy.path") == "me/ckpt"
+                "--policy.pretrained_path") == "me/ckpt"
     assert flag(train_flags(args(policy="cosmos3", pretrained="me/c3"), dataset_root="/d", output_dir="/o"),
                 "--policy.pretrained_path") == "me/c3"
+
+
+def test_uncurated_pretrained_adds_pretrained_path_and_keeps_type():
+    f = train_flags(args(policy="xvla", pretrained="me/x"), dataset_root="/d", output_dir="/o")
+    assert flag(f, "--policy.type") == "xvla"
+    assert flag(f, "--policy.pretrained_path") == "me/x"
+    assert flag(f, "--policy.path") is None
+
+
+def test_no_curated_entry_uses_policy_path():
+    assert all("--policy.path" not in entry for entry in CURATED.values())
+
+
+def test_bare_extra_flag_stays_bare():
+    f = train_flags(args(extra=["--resume", "--steps=5"]), dataset_root="/d", output_dir="/o")
+    assert "--resume" in f and "--resume=" not in f
 
 
 def test_uncurated_type_passes_through():
@@ -62,9 +78,5 @@ def test_every_flag_parses_with_lerobots_config(policy):
     from lerobot.configs.train import TrainPipelineConfig
 
     argv = train_flags(args(policy=policy), dataset_root="/d", output_dir="/o")
-    # lerobot's parser.wrap strips `--policy.path` (a Hub download resolved in validate()), so
-    # offline we swap it for the policy type, which is what the base checkpoint's config holds.
-    kind = CURATED[policy].get("--policy.type", policy)
-    argv = [f"--policy.type={kind}" if f.startswith("--policy.path=") else f for f in argv]
     cfg = draccus.parse(config_class=TrainPipelineConfig, args=argv)
     assert cfg.dataset.eval_split == 0.1 and cfg.eval_steps == 1000
