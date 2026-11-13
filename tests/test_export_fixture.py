@@ -4,6 +4,7 @@ import pyarrow.parquet as pq
 import pytest
 
 from export_fixture import build_export
+from model import cloud
 
 
 def test_build_export_writes_the_three_parquets(tmp_path):
@@ -29,7 +30,7 @@ def test_real_converter_reads_the_fixture(tmp_path):
     summary = convert(ConversionConfig(
         export_dir=export, output_root=tmp_path / "ds", repo_id="viam/dataset",
         task="t", camera_components=("cam",), arm_components=("follower-arm",),
-        grippers=("g",), fps=10, image_size=64, workers=1, vcodec="auto"))
+        grippers=("g",), fps=10, image_size=64, workers=1, vcodec=cloud.choose_vcodec("auto")))
     assert summary.episodes_written == 5
     info = json.loads((tmp_path / "ds" / "meta" / "info.json").read_text())
     assert info["features"]["observation.state"]["names"][-1] == "g.position"

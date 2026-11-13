@@ -3,16 +3,24 @@
 from __future__ import annotations
 
 import argparse
+import shlex
 from pathlib import Path
 
 
 def unquote(value: str) -> str:
     """Viam passes `--args=cameras="'a b'"` values through with the shell quotes still on."""
-    return value.strip("'\"")
+    value = value.strip()
+    if len(value) > 1 and value[0] == value[-1] and value[0] in "'\"":
+        value = value[1:-1].strip()
+    return value
 
 
 def words(value: str) -> list[str]:
     return unquote(value).split()
+
+
+def shell_words(value: str) -> list[str]:
+    return shlex.split(unquote(value))
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -33,7 +41,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--pretrained", type=unquote, default=None, help="override the curated base checkpoint")
     p.add_argument("--steps", type=int, default=None)
     p.add_argument("--batch_size", type=int, default=None)
-    p.add_argument("--extra", type=words, default=[], help="raw lerobot-train flags; applied last")
+    p.add_argument("--extra", type=shell_words, default=[], help="raw lerobot-train flags; applied last")
     a = p.parse_args(argv)
     if " " in a.arm or not a.arm:
         p.error("--arm takes exactly one arm: this controller drives one arm")
@@ -45,6 +53,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         p.error("--action_source must differ from --arm (use next_state for the follower's next pose)")
     if a.action_source != "next_state" and a.grippers:
         p.error("--action_source: leader actions are arm-only; use next_state with a gripper")
-    if any(f.startswith("--save_checkpoint=") for f in a.extra):
+    if any(f == "--save_checkpoint" or f.startswith("--save_checkpoint=") for f in a.extra):
         p.error("--extra may not set --save_checkpoint: packaging needs the final checkpoint")
     return a

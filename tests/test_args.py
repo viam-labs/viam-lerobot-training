@@ -34,3 +34,16 @@ def test_bad_args_exit_2(bad, msg, capsys):
     with pytest.raises(SystemExit) as e:
         parse_args(BASE + bad)
     assert e.value.code == 2 and msg in capsys.readouterr().err
+
+
+def test_quotes_survive_and_padding_is_stripped():
+    assert parse_args(BASE + ["--task='say \"hi\"'"]).task == 'say "hi"'
+    assert parse_args(BASE[:-2] + ["--arm=' xarm '", "--cameras=a"]).arm == "xarm"
+    a = parse_args(BASE + ["--extra='--policy.foo=\"a b\" --steps=2'"])
+    assert a.extra == ["--policy.foo=a b", "--steps=2"]
+
+
+def test_save_checkpoint_space_form_refused(capsys):
+    with pytest.raises(SystemExit) as e:
+        parse_args(BASE + ["--extra='--save_checkpoint false'"])
+    assert e.value.code == 2 and "save_checkpoint" in capsys.readouterr().err
