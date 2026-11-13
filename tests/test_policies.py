@@ -52,8 +52,9 @@ def test_no_curated_entry_uses_policy_path():
     assert all("--policy.path" not in entry for entry in CURATED.values())
 
 
-def test_smolvla_does_not_pin_load_vlm_weights():
-    assert "--policy.load_vlm_weights" not in CURATED["smolvla"]
+def test_smolvla_pins_load_vlm_weights_true():
+    """true builds the VLM in bfloat16 (smolvlm_with_expert.py:91-95); false would build an fp32 VLM."""
+    assert CURATED["smolvla"]["--policy.load_vlm_weights"] == "true"
 
 
 def test_bare_extra_flag_stays_bare():

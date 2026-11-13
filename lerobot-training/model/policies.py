@@ -41,8 +41,9 @@ CURATED: dict[str, dict[str, str]] = {
         "--policy.type": "smolvla",
         "--policy.pretrained_path": "lerobot/smolvla_base",
         "--policy.pad_language_to": "max_length",  # smolvla_base stores max_length; class default is longest
-        # load_vlm_weights stays at the class default (false): pretrained_path supplies every weight, and true
-        # would download SmolVLM2 (~1 GB) only to overwrite it -- here and on every later load of the trained checkpoint.
+        # smolvla_base stores true; it builds the VLM in bfloat16 (smolvlm_with_expert.py:91-95). false would build
+        # an fp32 VLM. The SmolVLM2 download it triggers is pre-cached in the training image (container/Dockerfile).
+        "--policy.load_vlm_weights": "true",
     },
     "pi0": {"--policy.type": "pi0", "--policy.pretrained_path": "lerobot/pi0_base"},
     # LoRA: a full pi05 fine-tune does not fit one 40 GB GPU. package.py merges the adapter.
