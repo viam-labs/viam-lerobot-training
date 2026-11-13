@@ -74,13 +74,20 @@ def model_metrics(rows: list[dict]) -> dict[str, list[float]]:
     return out
 
 
+def _finite(rows: list[dict], mode: str, key: str) -> list[float]:
+    vals = (_num(r.get(key)) for r in rows if r["mode"] == mode)
+    return [v for v in vals if v is not None and math.isfinite(v)]
+
+
 def summarize(rows: list[dict]) -> dict:
-    train = [r for r in rows if r["mode"] == "train" and "loss" in r]
-    evals = [r["eval_loss"] for r in rows if r["mode"] == "eval" and "eval_loss" in r]
+    """NaN losses are ignored so train_metadata.json stays valid JSON."""
+    train = _finite(rows, "train", "loss")
+    evals = _finite(rows, "eval", "eval_loss")
+    epochs = [r["epochs"] for r in rows if r["mode"] == "train" and "epochs" in r]
     s = {"steps": max(((r["step"] or 0) for r in rows), default=0),
-         "epochs": train[-1].get("epochs") if train else None,
-         "final_loss": train[-1]["loss"] if train else None,
-         "best_loss": min(r["loss"] for r in train) if train else None}
-    if evals:
-        s |= {"final_eval_loss": evals[-1], "best_eval_loss": min(evals)}
+         "epochs": epochs[-1] if epochs else None,
+         "final_loss": train[-1] if train else None,
+         "best_loss": min(train, default=None)}
+    if any(r["mode"] == "eval" and "eval_loss" in r for r in rows):
+        s |= {"final_eval_loss": evals[-1] if evals else None, "best_eval_loss": min(evals, default=None)}
     return s

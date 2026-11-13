@@ -63,3 +63,24 @@ def test_truncated_last_line_is_skipped(tmp_path):
 
 def test_summary_of_no_rows_does_not_crash():
     assert summarize([])["steps"] == 0
+
+
+def test_summary_ignores_non_finite_losses():
+    rows = [{"step": 1, "mode": "train", "loss": 1.0},
+            {"step": 2, "mode": "train", "loss": math.nan},
+            {"step": 3, "mode": "train", "loss": 0.4},
+            {"step": 4, "mode": "train", "loss": math.nan},
+            {"step": 3, "mode": "eval", "eval_loss": 0.6},
+            {"step": 4, "mode": "eval", "eval_loss": math.inf}]
+    s = summarize(rows)
+    assert (s["best_loss"], s["final_loss"]) == (0.4, 0.4)
+    assert (s["best_eval_loss"], s["final_eval_loss"]) == (0.6, 0.6)
+    json.dumps(s, allow_nan=False)
+
+
+def test_summary_of_all_nan_is_none():
+    rows = [{"step": 1, "mode": "train", "loss": math.nan},
+            {"step": 1, "mode": "eval", "eval_loss": math.nan}]
+    s = summarize(rows)
+    assert s["best_loss"] is s["final_loss"] is s["best_eval_loss"] is s["final_eval_loss"] is None
+    json.dumps(s, allow_nan=False)
