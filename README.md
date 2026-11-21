@@ -28,6 +28,7 @@ policy that follows whichever instruction it is given; ACT and diffusion ignore 
 | `arm` | required | the one follower arm component (the controller drives one arm) |
 | `grippers` | unset | at most one gripper, captured with `DoCommand` |
 | `gripper_key` | `position` | numeric field of the gripper's `DoCommand` response |
+| `action_space` | `joints` | `ee` trains on the absolute end-effector pose plus gripper (needs `EndPosition` captured; not with a leader `action_source`) |
 | `cameras` | required | space-separated camera components; the first is the frame clock |
 | `action_source` | `next_state` | or a leader arm component whose `JointPositions` is the action (arm-only: not with a gripper) |
 | `fps` | `10` | must match the capture `frequency_hz` |

@@ -143,7 +143,7 @@ def check_components(args: argparse.Namespace) -> None:
             args.tabular_data_file, columns=["component_name", "method_name"]
         ).to_pylist()
     }
-    expected = [(args.arm, "JointPositions")] + [(g, "DoCommand") for g in args.grippers]
+    expected = [(args.arm, "EndPosition" if args.action_space == "ee" else "JointPositions")] + [(g, "DoCommand") for g in args.grippers]
     if args.action_source != "next_state":
         expected.append((args.action_source, "JointPositions"))
     missing = [c for c in args.cameras if c not in cameras]

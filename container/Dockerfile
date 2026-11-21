@@ -7,8 +7,8 @@
 FROM nvidia/cuda:12.8.1-base-ubuntu24.04
 
 ARG LEROBOT_REF=02655292cdadd7dd2f8fc5daa31a7437b44354ee
-# Commit of viam-labs/viam-sequence-to-lerobot with --action-arm and --grippers.
-ARG CONVERTER_REF=c60e8b3546ea851d13ed48c56c3c9c4b2b497e99
+# Commit of viam-labs/viam-sequence-to-lerobot with --action-arm, --grippers and --action-space ee.
+ARG CONVERTER_REF=3215dc0ff91eb9eb3875bb961ffac46b3f596a6f
 
 # torchcodec's cu128 build dlopens libpython3.12 and NPP (libnppicc.so.12), which torch doesn't ship.
 # NVIDIA_DISABLE_REQUIRE: skip the base image's driver-branch check; torch bundles its CUDA runtime.

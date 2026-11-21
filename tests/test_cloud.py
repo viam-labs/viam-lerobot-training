@@ -1,6 +1,7 @@
 import os
 from argparse import Namespace
 
+import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
@@ -11,7 +12,14 @@ CAM = "cam"
 
 
 def args_for(files, **kw):
-    return Namespace(**files, cameras=[CAM], arm="follower-arm", grippers=[], action_source="next_state", **kw)
+    return Namespace(**files, cameras=[CAM], arm="follower-arm", grippers=[], action_source="next_state",
+                     action_space="joints", **kw)
+
+
+def args_for_ee(files):
+    args = args_for(files)
+    args.action_space = "ee"
+    return args
 
 
 def test_misspelled_camera_lists_present_components(tmp_path):
@@ -30,6 +38,16 @@ def test_missing_action_source_component_exits(tmp_path):
     args.action_source = "missing-arm"
     with pytest.raises(SystemExit, match="missing-arm"):
         cloud.check_components(args)
+
+
+def test_ee_requires_end_position_on_the_arm(tmp_path):
+    files = local_files(build_export(tmp_path, [CAM]))  # captures JointPositions only
+    with pytest.raises(SystemExit, match="follower-arm"):
+        cloud.check_components(args_for_ee(files))
+    table = pq.read_table(files["tabular_data_file"]).to_pylist()
+    rows = [{**r, "method_name": "EndPosition"} if r["component_name"] == "follower-arm" else r for r in table]
+    pq.write_table(pa.Table.from_pylist(rows), files["tabular_data_file"])
+    cloud.check_components(args_for_ee(files))
 
 
 def test_check_components_runs_before_staging(tmp_path):
