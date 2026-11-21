@@ -61,10 +61,16 @@ BASE_FLAGS = ("--policy.path", "--policy.pretrained_path")
 
 
 def _as_dict(flags: list[str]) -> dict[str, str | None]:
-    out = {}
+    """`--k=v` and `--k v` both give {--k: v}; a bare `--foo` stays bare. The space form matters because
+    `viam train submit --args` rejects `=` inside a value, so extra="'--policy.chunk_size 20'" is the only way
+    to pass a value through the CLI."""
+    out, last = {}, None
     for f in flags:
+        if not f.startswith("--") and last is not None and out[last] is None:
+            out[last], last = f, None  # the value of the preceding bare flag
+            continue
         key, eq, value = f.partition("=")
-        out[key] = value if eq else None  # a bare `--foo` stays bare
+        out[key], last = (value if eq else None), (None if eq else key)
     return out
 
 

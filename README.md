@@ -40,7 +40,7 @@ policy that follows whichever instruction it is given; ACT and diffusion ignore 
 | `pretrained` | the curated base | checkpoint to fine-tune (Hugging Face id or directory); the job downloads it |
 | `steps` | LeRobot's | training steps |
 | `batch_size` | LeRobot's | per device |
-| `extra` | unset | raw `lerobot-train` flags, applied last, e.g. `extra="'--policy.chunk_size=50 --policy.n_action_steps=50'"`. `--save_checkpoint` is rejected |
+| `extra` | unset | raw `lerobot-train` flags, applied last, e.g. `extra="'--policy.chunk_size 50 --policy.n_action_steps 50'"`. Use `--flag value`: `viam train submit --args` rejects `=` inside a value. `--save_checkpoint` is rejected |
 
 Every run holds out 10% of episodes and reports `eval_loss` next to the training loss.
 
@@ -58,7 +58,7 @@ Every run holds out 10% of episodes and reports `eval_loss` next to the training
 
 `evo1` is not curated: its recipe is two-stage (stage 1 from `--policy.type=evo1`, stage 2 from the stage-1
 output) and there is no released LeRobot-format base checkpoint. Use `policy=evo1` with `extra` for the flags you need,
-e.g. `policy=evo1,extra="'--policy.pretrained_path=<stage1-output> ...'"`. Any other LeRobot policy type works the same way.
+e.g. `policy=evo1,extra="'--policy.pretrained_path <stage1-output> ...'"`. Any other LeRobot policy type works the same way.
 
 ## 3. Run locally
 

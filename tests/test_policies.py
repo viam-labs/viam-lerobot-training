@@ -85,3 +85,11 @@ def test_every_flag_parses_with_lerobots_config(policy):
     argv = train_flags(args(policy=policy), dataset_root="/d", output_dir="/o")
     cfg = draccus.parse(config_class=TrainPipelineConfig, args=argv)
     assert cfg.dataset.eval_split == 0.1 and cfg.eval_steps == 1000
+
+
+def test_extra_space_separated_values():
+    # `viam train submit --args` rejects `=` inside a value, so extra uses `--k v`
+    f = train_flags(args(extra=["--policy.chunk_size", "20", "--resume", "--policy.optimizer_lr", "3e-5"]),
+                    dataset_root="/d", output_dir="/o")
+    assert "--policy.chunk_size=20" in f and "--policy.optimizer_lr=3e-5" in f and "--resume" in f
+    assert "20" not in f and "3e-5" not in f
