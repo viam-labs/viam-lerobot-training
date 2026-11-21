@@ -11,6 +11,7 @@ def test_defaults():
     assert a.arm == "xarm" and a.cameras == ["a", "b"] and a.grippers == []
     assert a.policy == "act" and a.extra == [] and a.fps == 10
     assert a.pretrained is None and a.steps is None and a.batch_size is None
+    assert a.action_space == "joints"
 
 
 def test_extra_is_split_and_unquoted():
@@ -22,11 +23,17 @@ def test_one_gripper_is_accepted():
     assert parse_args(BASE + ["--grippers=g"]).grippers == ["g"]
 
 
+def test_ee_action_space_is_accepted():
+    assert parse_args(BASE + ["--action_space=ee"]).action_space == "ee"
+
+
 @pytest.mark.parametrize("bad, msg", [
     (["--arm='l r'"], "one arm"),
     (["--grippers='g1 g2'"], "at most one gripper"),
     (["--action_source=xarm"], "must differ"),
     (["--action_source=leader", "--grippers=g"], "arm-only"),
+    (["--action_space=ee", "--action_source=leader"], "next_state"),
+    (["--action_space=delta-ee"], "invalid choice"),
     (["--polciy=act"], "unrecognized"),
     (["--extra=--save_checkpoint=false"], "save_checkpoint"),
 ])

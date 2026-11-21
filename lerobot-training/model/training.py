@@ -52,6 +52,7 @@ def convert(args: argparse.Namespace, export_dir: Path, dataset_root: Path):
         export_dir=export_dir, output_root=dataset_root, repo_id=DATASET_REPO_ID,
         task=args.task or None, camera_components=tuple(args.cameras), arm_components=(args.arm,),
         grippers=tuple(args.grippers), gripper_key=args.gripper_key,
+        action_space=args.action_space,
         action_arm=None if args.action_source == "next_state" else args.action_source,
         fps=args.fps, image_size=args.image_size, vcodec=args.vcodec, workers=args.workers,
     ))

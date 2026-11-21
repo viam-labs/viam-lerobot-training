@@ -30,6 +30,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--arm", type=unquote, required=True, help="the one follower arm component")
     p.add_argument("--grippers", type=words, default=[], help="zero or one gripper captured with DoCommand")
     p.add_argument("--gripper_key", default="position")
+    p.add_argument("--action_space", default="joints", choices=["joints", "ee"],
+                   help="joints, or ee: absolute end-effector pose (from EndPosition) plus gripper")
     p.add_argument("--cameras", type=words, required=True, help="camera components; the first is the frame clock")
     p.add_argument("--action_source", default="next_state", help="next_state, or a leader arm component")
     p.add_argument("--fps", type=int, default=10, help="must match the capture frequency_hz")
@@ -53,6 +55,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         p.error("--action_source must differ from --arm (use next_state for the follower's next pose)")
     if a.action_source != "next_state" and a.grippers:
         p.error("--action_source: leader actions are arm-only; use next_state with a gripper")
+    if a.action_space == "ee" and a.action_source != "next_state":
+        p.error("--action_space ee uses the follower's next pose: leave --action_source as next_state")
     if any(f == "--save_checkpoint" or f.startswith("--save_checkpoint=") for f in a.extra):
         p.error("--extra may not set --save_checkpoint: packaging needs the final checkpoint")
     return a
