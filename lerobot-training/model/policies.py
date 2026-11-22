@@ -63,6 +63,9 @@ CURATED: dict[str, dict[str, str]] = {
     "cosmos3_edge": {"--policy.type": "cosmos3_edge", "--policy.pretrained_path": "lerobot/Cosmos3-Edge", **_COSMOS3},
 }
 
+# Denoising / flow-matching losses: sampled at random noise levels, a weak model-selection signal.
+GENERATIVE = {"diffusion", "smolvla", "pi0", "pi05", "cosmos3", "cosmos3_edge"}
+
 BASE_FLAGS = ("--policy.path", "--policy.pretrained_path")
 
 
@@ -107,7 +110,7 @@ def train_flags(args, *, dataset_root, output_dir, warn=True) -> list[str]:
         flags["--batch_size"] = str(args.batch_size)
     flags.update(_as_dict(args.extra))
     out = [k if v is None else f"{k}={v}" for k, v in flags.items()]
-    if warn and args.early_stop_patience > 0 and args.policy != "act":
+    if warn and args.early_stop_patience > 0 and args.policy in GENERATIVE:
         logger.warning("early stopping on eval loss is a weak signal for %s: its loss is sampled at random noise "
                        "levels or timesteps, and its minimum can come very early; judge by rollouts", args.policy)
     if args.checkpoint == "best" or args.early_stop_patience > 0:

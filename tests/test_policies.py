@@ -141,6 +141,7 @@ def test_generative_policy_with_patience_warns_that_eval_loss_is_weak(caplog):
     assert "weak signal" in caplog.text
     caplog.clear()
     train_flags(args(policy="act", early_stop_patience=3), dataset_root="/d", output_dir="/o")
+    train_flags(args(policy="some_new_policy", early_stop_patience=3), dataset_root="/d", output_dir="/o")
     train_flags(args(policy="diffusion", checkpoint="last"), dataset_root="/d", output_dir="/o")
     assert "weak signal" not in caplog.text
 

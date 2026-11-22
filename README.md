@@ -40,35 +40,39 @@ policy that follows whichever instruction it is given; ACT and diffusion ignore 
 | `pretrained` | the curated base | checkpoint to fine-tune (Hugging Face id or directory); the job downloads it |
 | `steps` | LeRobot's | training steps |
 | `batch_size` | LeRobot's | per device |
-| `checkpoint` | `best` for `act`, else `last` | `best` packages the checkpoint with the lowest `eval_loss` (and saves at every eval); `last` packages the final one. An explicit value always wins. See [Choosing a checkpoint](#choosing-a-checkpoint-when-to-trust-eval-loss) |
-| `early_stop_patience` | `0` (off, for every policy) | stop after this many consecutive evals without improvement; opting in for a generative policy logs a warning, since its eval loss is a weak signal |
+| `checkpoint` | `best` for `act`, else `last` | `best` packages the checkpoint with the lowest `eval_loss`; `last` packages the final one. See [Choosing a checkpoint](#choosing-a-checkpoint-when-to-trust-eval-loss) |
+| `early_stop_patience` | (off) | stop after this many consecutive evals without improvement; opting in for diffusion, smolvla, pi0, pi05 or cosmos3 logs a warning, since their eval loss is a weak signal |
 | `early_stop_min_delta` | `0` | an eval improves only if `eval_loss < best - min_delta` |
 | `extra` | unset | raw `lerobot-train` flags, applied last, e.g. `extra="'--policy.chunk_size=50 --policy.n_action_steps=50'"`. `--save_checkpoint` is rejected |
 
 Every run holds out 10% of episodes and reports `eval_loss` next to the training loss.
 
 With `checkpoint=best`, eval loss picks the checkpoint and can stop the run (`early_stop_patience`). Checkpoints are
-saved at every eval (`save_freq` follows `eval_steps`, 1000 unless `extra` changes it), and only the best and the newest
-stay on disk. Eval loss is a proxy: for rollout success, evaluate on the robot or in sim. Large policies (pi0, cosmos3)
-write big checkpoints, so saving at every eval costs time: pi0, cosmos3 and cosmos3_edge (full fine-tunes) default to `eval_steps=5000`, and you can raise `eval_steps` through `extra` for any policy (pi05 is LoRA, so its checkpoints stay small). A `save_freq`
-in `extra` is kept, but the best checkpoint can then only come from steps that have both a save and an eval. When `steps` is not a multiple of `eval_steps`, the final save has no eval and is never a `best` candidate.
+saved at every eval (`save_freq` follows `eval_steps`, 1000 unless `extra` changes it), and only the best and the
+newest stay on disk. If you opt into `best` for pi0 or cosmos3, saving at every eval is costly (large checkpoints), so
+they evaluate every 5000 steps (cosmos3_edge too; pi05 is LoRA, so its checkpoints stay small). You can set
+`eval_steps` through `extra` for any policy. A `save_freq` in `extra` is kept, but the best checkpoint can then only
+come from steps that have both a save and an eval. When `steps` is not a multiple of `eval_steps`, the final save has
+no eval and is never a `best` candidate.
 
 ### Choosing a checkpoint: when to trust eval loss
 
 `eval_loss` is the policy's own training loss, computed on the held-out 10% of episodes every `eval_steps`.
 
 - **ACT** trains with an L1 loss on the actions, so eval loss tracks action quality. `checkpoint=best` and early
-  stopping are sound there. In our pick-to-bin sim the loss plateaued around 10k-18k steps; best-by-eval packaged
-  step 18k, which succeeded on 24 of 30 seeds, and early stopping cut a 60k run at 28k.
-- **Diffusion and the flow-matching policies** (smolvla, pi0, pi05, cosmos3) train on a denoising or flow-matching
-  loss sampled at random noise levels and timesteps. It is a noisy estimate, its minimum can land very early, and it
-  can rise while rollouts improve. In the same sim, diffusion's best eval loss was at step 2k and scored 0 of 30
-  (incoherent chunks); smolvla's eval loss rose from 0.258 at 1k to 0.642 at 11k, so best packaged step 1k, which
-  also scored 0 of 30 (coherent but undertrained chunks).
+  stopping are sound there. In our pick-to-bin sim, eval loss flattened by about 10k steps (0.150) and stayed within
+  0.147-0.157 through two 60k runs. A 20k run packaged its best checkpoint, step 18k, which succeeded on 24 of 30
+  seeds; a 30k run with early stopping stopped at 28k with the same best step.
+- **Diffusion and the flow-matching policies** (smolvla, pi0 (not yet tried in sim), pi05 (not yet tried in sim),
+  cosmos3 (not yet tried in sim)) train on a denoising or flow-matching loss sampled at random noise levels and
+  timesteps. It is a noisy estimate, its minimum can land very early, and it can rise while rollouts improve. In the
+  same sim, diffusion's best eval loss was at step 2k and scored 0 of 30 (incoherent chunks); smolvla's eval loss rose
+  from 0.258 at 1k to 0.642 at 11k, so best packaged step 1k, which also scored 0 of 30 (coherent but undertrained
+  chunks).
 
-So those policies default to `checkpoint=last`: train a fixed number of steps, taken from the policy's recipe, and
-package the final checkpoint. Judge by rollouts. To choose a step count, train runs of different lengths (or
-versions), deploy each to `vla:policy`, and compare task success over the same set of starting conditions.
+So those policies default to `checkpoint=last`: set `steps` yourself (LeRobot's default is 100k; follow the policy's
+recipe) and the final checkpoint is packaged. Judge by rollouts. To choose a step count, train runs of different
+lengths (or versions), deploy each to `vla:policy`, and compare task success over the same set of starting conditions.
 
 ### Curated policies
 
