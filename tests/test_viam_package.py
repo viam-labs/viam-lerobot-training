@@ -34,7 +34,7 @@ def test_resolves_shallowest_config(tmp_path):
                                            "tokenizer/config.json": "{}", "model.safetensors": "x"})
     seen = []
     path = vp.resolve_pretrained("viam:org/name@4", tmp_path / "dl",
-                                 url_for=lambda o, n, v: seen.append((o, n, v)) or url)
+                                 url_for=lambda o, n, v: seen.append((o, n, v)) or (url, {}))
     assert seen == [("org", "name", "4")]
     assert json.loads((tmp_path / "dl" / "pkg" / "config.json").read_text())["type"] == "smolvla"
     assert path == str(tmp_path / "dl" / "pkg")
@@ -43,14 +43,14 @@ def test_resolves_shallowest_config(tmp_path):
 
 def test_empty_url(tmp_path):
     with pytest.raises(SystemExit, match="no download URL"):
-        vp.resolve_pretrained("viam:org/name@4", tmp_path, url_for=lambda *_: "")
+        vp.resolve_pretrained("viam:org/name@4", tmp_path, url_for=lambda *_: ("", {}))
 
 
 def test_corrupt_archive(tmp_path):
     bad = tmp_path / "bad.tar.gz"
     bad.write_bytes(b"not a gzip")
     with pytest.raises(SystemExit, match="cannot download or unpack"):
-        vp.resolve_pretrained("viam:org/name@4", tmp_path / "dl", url_for=lambda *_: bad.as_uri())
+        vp.resolve_pretrained("viam:org/name@4", tmp_path / "dl", url_for=lambda *_: (bad.as_uri(), {}))
 
 
 def test_sdk_private_attrs():
@@ -61,7 +61,7 @@ def test_sdk_private_attrs():
 def test_package_without_config(tmp_path):
     url = make_pkg(tmp_path / "p.tar.gz", {"model.safetensors": "x"})
     with pytest.raises(SystemExit, match="config.json"):
-        vp.resolve_pretrained("viam:org/name@4", tmp_path / "dl", url_for=lambda *_: url)
+        vp.resolve_pretrained("viam:org/name@4", tmp_path / "dl", url_for=lambda *_: (url, {}))
 
 
 def test_needs_job_credentials(monkeypatch):
@@ -86,3 +86,18 @@ def test_main_resolves_before_check_checkpoint(monkeypatch, tmp_path):
     with pytest.raises(ZeroDivisionError):
         training.main(argv)
     assert order == ["resolve", ("check", "/tmp/base")]
+
+
+def test_download_sends_the_auth_header(tmp_path, monkeypatch):
+    # Package URLs on app.viam.com return 403 without the bearer token.
+    url = make_pkg(tmp_path / "p.tar.gz", {"config.json": "{}"})
+    real, sent = vp.urllib.request.urlopen, []
+
+    def spy(req, timeout=None):
+        sent.append(dict(req.header_items()))
+        return real(req.full_url, timeout=timeout)
+
+    monkeypatch.setattr(vp.urllib.request, "urlopen", spy)
+    vp.resolve_pretrained("viam:org/name@4", tmp_path / "dl",
+                          url_for=lambda *_: (url, {"Authorization": "Bearer t"}))
+    assert sent == [{"Authorization": "Bearer t"}]

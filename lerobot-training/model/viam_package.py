@@ -24,7 +24,7 @@ def parse_ref(value: str) -> tuple[str, str, str]:
     return org, name, version
 
 
-async def _package_url(org: str, name: str, version: str, key: str, key_id: str) -> str:
+async def _package_url(org: str, name: str, version: str, key: str, key_id: str) -> tuple[str, dict]:
     from viam.app.viam_client import ViamClient
     from viam.proto.app.packages import GetPackageRequest, PackageServiceStub, PackageType
     from viam.rpc.dial import DialOptions
@@ -35,12 +35,14 @@ async def _package_url(org: str, name: str, version: str, key: str, key_id: str)
         r = await stub.GetPackage(GetPackageRequest(id=f"{org}/{name}", version=version,
                                                     type=PackageType.PACKAGE_TYPE_ML_MODEL, include_url=True),
                                   metadata=client._metadata)
-        return r.package.url
+        # The URL is on app.viam.com and needs the same bearer token: without it the download is a 403.
+        return r.package.url, {"Authorization": client._metadata["authorization"]}
     finally:
         client.close()
 
 
-def package_url(org: str, name: str, version: str) -> str:
+def package_url(org: str, name: str, version: str) -> tuple[str, dict]:
+    """(download URL, request headers) for a registry ML model package. Neither may be logged."""
     key, key_id = os.environ.get("API_KEY"), os.environ.get("API_KEY_ID")
     if not (key and key_id):
         raise SystemExit("--pretrained viam:... needs API_KEY and API_KEY_ID (Viam training jobs set them)")
@@ -63,13 +65,13 @@ def resolve_pretrained(value: str | None, dest: Path, url_for=package_url) -> st
     if not value or not value.startswith(PREFIX):
         return value
     org, name, version = parse_ref(value)
-    url = url_for(org, name, version)
+    url, headers = url_for(org, name, version)
     if not url:
         raise SystemExit(f"package {org}/{name}@{version} returned no download URL")
     dest.mkdir(parents=True, exist_ok=True)
     archive = dest / "package.tar.gz"
-    try:  # messages never carry the URL: it can hold a signed token
-        with urllib.request.urlopen(url, timeout=60) as r, open(archive, "wb") as f:
+    try:  # messages never carry the URL or the headers: they hold credentials
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as r, open(archive, "wb") as f:
             shutil.copyfileobj(r, f)
         with tarfile.open(archive) as tf:
             tf.extractall(dest / "pkg", filter="data")
