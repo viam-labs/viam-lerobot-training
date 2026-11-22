@@ -93,8 +93,8 @@ def stop_group(proc: subprocess.Popen, grace: float) -> None:
 
     SIGTERM is the real stop: torch elastic starts each DDP rank in its own session, so the group
     holds only accelerate and the elastic agent, and the agent forwards SIGTERM to the ranks. A
-    SIGKILL reaches only those two and would orphan the ranks, so it is the last resort. Ends with
-    one best-effort SIGKILL sweep for anything still in the group.
+    SIGKILL reaches only those two and would orphan the ranks, so it is the last resort. On the
+    timeout path a SIGKILL sweep goes out before the wait reaps the leader.
     """
     try:
         os.killpg(proc.pid, signal.SIGTERM)
@@ -104,7 +104,6 @@ def stop_group(proc: subprocess.Popen, grace: float) -> None:
     except subprocess.TimeoutExpired:
         _sweep(proc)
         proc.wait()
-    _sweep(proc)
 
 
 def watch(proc: subprocess.Popen, metrics_path: Path, ckpts: Path, es: EarlyStop, *,
@@ -129,8 +128,8 @@ def watch(proc: subprocess.Popen, metrics_path: Path, ckpts: Path, es: EarlyStop
         stop = False
         try:
             rows = read_rows(metrics_path)
-            stop = es.update(rows[seen:])
-            seen = len(rows)
+            new, seen = rows[seen:], len(rows)
+            stop = es.update(new)
             if prune_old:
                 prune(ckpts, {es.best_step, best_saved(es, ckpts)})
         except Exception:

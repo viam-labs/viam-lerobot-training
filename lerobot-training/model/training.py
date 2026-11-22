@@ -135,6 +135,7 @@ def main(argv: list[str] | None = None) -> None:
             stop_step, saved_best = watch(proc, metrics_path, run_dir / "checkpoints", es,
                                          prune_old=args.checkpoint == "best" or args.early_stop_patience > 0)
         except BaseException:
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)  # a second SIGTERM must not interrupt cleanup
             stop_group(proc, 60)  # SIGTERM first: the ranks sit in their own sessions
             raise
         if proc.returncode != 0 and stop_step is None:  # a non-zero exit after our own stop is expected

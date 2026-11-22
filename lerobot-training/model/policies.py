@@ -101,6 +101,8 @@ def train_flags(args, *, dataset_root, output_dir, warn=True) -> list[str]:
         flags[base] = args.pretrained
     if args.steps is not None:
         flags["--steps"] = str(args.steps)
+        if "--eval_steps" in CURATED.get(args.policy, {}):  # a short run still logs eval loss
+            flags["--eval_steps"] = str(min(int(flags["--eval_steps"]), max(1, args.steps // 5)))
     if args.batch_size is not None:
         flags["--batch_size"] = str(args.batch_size)
     flags.update(_as_dict(args.extra))

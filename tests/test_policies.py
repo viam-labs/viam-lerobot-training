@@ -123,3 +123,14 @@ def test_last_without_patience_leaves_save_freq_to_lerobot():
     assert flag(f, "--save_freq") is None
     f = train_flags(args(checkpoint="last", early_stop_patience=3), dataset_root="/d", output_dir="/o")
     assert flag(f, "--save_freq") == "1000"
+
+
+def test_short_runs_cap_the_curated_eval_steps():
+    f = train_flags(args(policy="pi0", steps=2000), dataset_root="/d", output_dir="/o")
+    assert flag(f, "--eval_steps") == flag(f, "--save_freq") == "400"
+    f = train_flags(args(policy="pi0", steps=3), dataset_root="/d", output_dir="/o")
+    assert flag(f, "--eval_steps") == "1"
+    f = train_flags(args(policy="pi0", steps=100000), dataset_root="/d", output_dir="/o")
+    assert flag(f, "--eval_steps") == "5000"
+    f = train_flags(args(policy="pi0", steps=2000, extra=["--eval_steps=900"]), dataset_root="/d", output_dir="/o")
+    assert flag(f, "--eval_steps") == "900"
