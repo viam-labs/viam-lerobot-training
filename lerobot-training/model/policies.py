@@ -8,6 +8,10 @@ train_metadata.json should show one value).
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger("lerobot-training")
+
 DATASET_REPO_ID = "viam/dataset"  # the converter and lerobot-train must agree on it
 
 # Every run holds out episodes and reports eval_loss: Viam charts it next to the train loss.
@@ -61,11 +65,27 @@ BASE_FLAGS = ("--policy.path", "--policy.pretrained_path")
 
 
 def _as_dict(flags: list[str]) -> dict[str, str | None]:
-    out = {}
+    out: dict[str, str | None] = {}
+    key = None
     for f in flags:
-        key, eq, value = f.partition("=")
-        out[key] = value if eq else None  # a bare `--foo` stays bare
+        if f.startswith("--"):
+            key, eq, value = f.partition("=")
+            out[key] = value if eq else None  # a bare `--foo` stays bare unless a value follows
+        elif key is not None and out[key] is None:
+            out[key] = f  # `--k v`
+        else:
+            out[f] = None
     return out
+
+
+def _value(flags: list[str], key: str) -> str | None:
+    """A flag's value in a rendered list, from `--k=v` or `--k v`."""
+    for i, f in enumerate(flags):
+        if f.startswith(key + "="):
+            return f.partition("=")[2]
+        if f == key and i + 1 < len(flags):
+            return flags[i + 1]
+    return None
 
 
 def train_flags(args, *, dataset_root, output_dir) -> list[str]:
@@ -84,4 +104,15 @@ def train_flags(args, *, dataset_root, output_dir) -> list[str]:
     if args.batch_size is not None:
         flags["--batch_size"] = str(args.batch_size)
     flags.update(_as_dict(args.extra))
-    return [k if v is None else f"{k}={v}" for k, v in flags.items()]
+    out = [k if v is None else f"{k}={v}" for k, v in flags.items()]
+    if args.checkpoint == "best" or args.early_stop_patience > 0:
+        # Eval picks the checkpoint, so save wherever it evaluates (eval runs first, then save).
+        evals = _value(out, "--eval_steps")
+        saves = _value(out, "--save_freq")
+        if saves is None and evals is not None:
+            out.append(f"--save_freq={evals}")
+        elif saves is not None and evals is not None and evals.isdigit() and saves.isdigit() \
+                and int(evals) > 0 and int(saves) % int(evals):
+            logger.warning("--save_freq=%s is not a multiple of --eval_steps=%s: the best checkpoint can only "
+                           "come from steps that have both a save and an eval", saves, evals)
+    return out

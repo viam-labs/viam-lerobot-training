@@ -33,6 +33,25 @@ def test_packages_last_checkpoint_and_info_json(tmp_path):
     assert not (out / "train_config.json").exists() and not (out / "README.md").exists()
 
 
+def test_packages_the_checkpoint_at_a_step(tmp_path):
+    run, ds = make_run(tmp_path)
+    old = run / "checkpoints" / "000002"
+    (old / "pretrained_model").mkdir(parents=True)
+    (old / "pretrained_model" / "model.safetensors").write_bytes(b"old")
+    out = tmp_path / "out"; out.mkdir()
+    assert package(run, ds, out, step=2) == 2
+    assert (out / "model.safetensors").read_bytes() == b"old"
+    out2 = tmp_path / "out2"; out2.mkdir()
+    assert package(run, ds, out2) == 4 and (out2 / "model.safetensors").read_bytes() == b"w"
+
+
+def test_missing_step_fails_clearly(tmp_path):
+    run, ds = make_run(tmp_path)
+    out = tmp_path / "out"; out.mkdir()
+    with pytest.raises(SystemExit, match="step 3"):
+        package(run, ds, out, step=3)
+
+
 def test_missing_info_json_fails_before_packaging(tmp_path):
     run, ds = make_run(tmp_path, peft=True)
     (ds / "meta" / "info.json").unlink()

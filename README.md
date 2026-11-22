@@ -40,9 +40,18 @@ policy that follows whichever instruction it is given; ACT and diffusion ignore 
 | `pretrained` | the curated base | checkpoint to fine-tune (Hugging Face id or directory); the job downloads it |
 | `steps` | LeRobot's | training steps |
 | `batch_size` | LeRobot's | per device |
+| `checkpoint` | `best` | `best` packages the checkpoint with the lowest `eval_loss`; `last` packages the final one |
+| `early_stop_patience` | `0` (off) | stop after this many consecutive evals without improvement |
+| `early_stop_min_delta` | `0` | an eval improves only if `eval_loss < best - min_delta` |
 | `extra` | unset | raw `lerobot-train` flags, applied last, e.g. `extra="'--policy.chunk_size=50 --policy.n_action_steps=50'"`. `--save_checkpoint` is rejected |
 
 Every run holds out 10% of episodes and reports `eval_loss` next to the training loss.
+
+That eval loss picks the checkpoint (`checkpoint=best`) and can stop the run (`early_stop_patience`). Checkpoints are
+saved at every eval (`save_freq` follows `eval_steps`, 1000 unless `extra` changes it), and only the best and the newest
+stay on disk. Eval loss is a proxy: for rollout success, evaluate on the robot or in sim. Large policies (pi05, cosmos3)
+write big checkpoints, so saving every 1000 steps costs time; raise `eval_steps` through `extra` for them. A `save_freq`
+in `extra` is kept, but the best checkpoint can then only come from steps that have both a save and an eval.
 
 ### Curated policies
 

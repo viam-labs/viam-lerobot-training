@@ -11,6 +11,7 @@ import faulthandler
 import json
 import logging
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,7 @@ from pathlib import Path
 
 from model import cloud
 from model.args import parse_args
+from model.earlystop import EarlyStop, checkpoint_dirs, is_complete, watch
 from model.metrics import METRICS_FILE, model_metrics, read_rows, summarize
 from model.package import package
 from model.policies import DATASET_REPO_ID, train_flags
@@ -124,21 +126,45 @@ def main(argv: list[str] | None = None) -> None:
         pythonpath = os.pathsep.join(
             p for p in (None if installed else str(PACKAGE_DIR), os.environ.get("PYTHONPATH")) if p)
         logger.info("lerobot-train %s", " ".join(flags))
+        es = EarlyStop(args.early_stop_patience, args.early_stop_min_delta)
+        # A new session makes the child (accelerate and its workers) a process group we can signal.
+        proc = subprocess.Popen(launch_cmd(gpus) + flags, start_new_session=True,
+                                env={**os.environ, "VIAM_METRICS_PATH": str(metrics_path), "PYTHONPATH": pythonpath})
         try:
-            subprocess.run(launch_cmd(gpus) + flags, check=True,
-                           env={**os.environ, "VIAM_METRICS_PATH": str(metrics_path), "PYTHONPATH": pythonpath})
-        except subprocess.CalledProcessError as e:
-            raise SystemExit(f"lerobot-train exited {e.returncode}; see its output above") from e
+            stop_step, best_ckpt = watch(proc, metrics_path, run_dir / "checkpoints", es,
+                                         prune_old=args.checkpoint == "best" or args.early_stop_patience > 0)
+        except BaseException:
+            if proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGKILL)
+            raise
+        if proc.returncode != 0 and stop_step is None:  # a non-zero exit after our own stop is expected
+            raise SystemExit(f"lerobot-train exited {proc.returncode}; see its output above")
         rows = read_rows(metrics_path)
         if not rows:
             raise SystemExit("training finished but logged no metrics: the ViamLogger seam is broken")
-        package(run_dir, work / "dataset", out)
+        step, which = None, "last"
+        if args.checkpoint == "best" and es.best_step is None:
+            logger.info("--checkpoint best: no eval rows were logged; packaging the last checkpoint")
+        elif args.checkpoint == "best":
+            ckpt = checkpoint_dirs(run_dir / "checkpoints").get(es.best_step)
+            if ckpt is not None and is_complete(ckpt):
+                step, which = es.best_step, "best"
+            elif best_ckpt is not None:
+                logger.info("no checkpoint at best eval step %s (--save_freq vs --eval_steps); packaging step %s",
+                            es.best_step, best_ckpt)
+                step, which = best_ckpt, "best"
+            else:
+                logger.info("no checkpoint at best eval step %s; packaging the last checkpoint", es.best_step)
+        packaged = package(run_dir, work / "dataset", out, step)
     (out / METRICS_FILE).write_text(json.dumps(model_metrics(rows)))
     meta = {
         "policy": args.policy, "flags": flags, **summarize(rows),
         "episodes": summary.episodes_written, "frames": summary.frames_written,
         "skipped_sequences": len(summary.skipped), "tasks": sorted(summary.tasks_written),
         "device": "cuda" if gpus else "cpu", "gpus": gpus,
+        "checkpoint": which, "packaged_step": packaged, "best_eval_step": es.best_step,
+        "stopped_early": stop_step is not None, "stop_step": stop_step,
+        "early_stop_patience": args.early_stop_patience,
         "wall_time_s": round(time.monotonic() - start), "versions": pkg_versions,
     }
     (out / "train_metadata.json").write_text(json.dumps(meta, indent=2) + "\n")

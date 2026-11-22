@@ -7,15 +7,23 @@ import shutil
 from pathlib import Path
 
 
-def package(run_dir: Path, dataset_root: Path, out: Path) -> None:
+def package(run_dir: Path, dataset_root: Path, out: Path, step: int | None = None) -> int:
+    """Package checkpoints/last, or the checkpoint saved at `step`. Returns the packaged step."""
     info = dataset_root / "meta" / "info.json"
     if not info.exists():  # fail before a possibly long merge
         raise SystemExit(f"{dataset_root}: no meta/info.json (the converter writes it)")
-    last = run_dir / "checkpoints" / "last"
-    if not last.exists():
-        raise SystemExit(f"{run_dir}: lerobot-train saved no checkpoint (no checkpoints/last)")
+    ckpts = run_dir / "checkpoints"
+    if step is None:
+        src = ckpts / "last"
+        if not src.exists():
+            raise SystemExit(f"{run_dir}: lerobot-train saved no checkpoint (no checkpoints/last)")
+    else:  # the dir name is zero-padded to the run's width, so match by number
+        src = next((d for d in ckpts.glob("*") if d.name.isdigit() and int(d.name) == step), None)
+        if src is None or not (src / "pretrained_model").is_dir():
+            raise SystemExit(f"{run_dir}: no checkpoint saved at step {step} (checkpoints/{step:06d})")
     # `last` is a symlink to the final NNNNNN/; resolve it so nothing in the model version is a link.
-    pretrained = last.resolve() / "pretrained_model"
+    src = src.resolve()
+    pretrained = src / "pretrained_model"
     if (pretrained / "adapter_config.json").exists():
         merge_adapter(pretrained, out)
     else:
@@ -25,6 +33,7 @@ def package(run_dir: Path, dataset_root: Path, out: Path) -> None:
                         ignore=shutil.ignore_patterns("train_config.json", "README.md"))
     (out / "meta").mkdir(exist_ok=True)
     shutil.copy2(info, out / "meta" / "info.json")
+    return int(src.name)
 
 
 def merge_adapter(pretrained: Path, out: Path) -> None:

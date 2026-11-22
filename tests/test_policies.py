@@ -6,7 +6,8 @@ from model.policies import CURATED, train_flags
 
 
 def args(**kw):
-    base = dict(policy="act", pretrained=None, steps=None, batch_size=None, extra=[])
+    base = dict(policy="act", pretrained=None, steps=None, batch_size=None, extra=[],
+                checkpoint="best", early_stop_patience=0)
     return SimpleNamespace(**{**base, **kw})
 
 
@@ -85,3 +86,27 @@ def test_every_flag_parses_with_lerobots_config(policy):
     argv = train_flags(args(policy=policy), dataset_root="/d", output_dir="/o")
     cfg = draccus.parse(config_class=TrainPipelineConfig, args=argv)
     assert cfg.dataset.eval_split == 0.1 and cfg.eval_steps == 1000
+
+
+def test_save_freq_follows_eval_steps_for_best():
+    f = train_flags(args(), dataset_root="/d", output_dir="/o")
+    assert flag(f, "--save_freq") == flag(f, "--eval_steps") == "1000"
+    f = train_flags(args(extra=["--eval_steps=500"]), dataset_root="/d", output_dir="/o")
+    assert flag(f, "--save_freq") == "500"
+    f = train_flags(args(extra=["--eval_steps", "250"]), dataset_root="/d", output_dir="/o")
+    assert "--save_freq=250" in f and flag(f, "--eval_steps") == "250"
+
+
+def test_explicit_save_freq_is_kept_and_warned_when_misaligned(caplog):
+    f = train_flags(args(extra=["--save_freq=1500"]), dataset_root="/d", output_dir="/o")
+    assert flag(f, "--save_freq") == "1500" and "not a multiple" in caplog.text
+    caplog.clear()
+    train_flags(args(extra=["--save_freq=2000"]), dataset_root="/d", output_dir="/o")
+    assert "not a multiple" not in caplog.text
+
+
+def test_last_without_patience_leaves_save_freq_to_lerobot():
+    f = train_flags(args(checkpoint="last"), dataset_root="/d", output_dir="/o")
+    assert flag(f, "--save_freq") is None
+    f = train_flags(args(checkpoint="last", early_stop_patience=3), dataset_root="/d", output_dir="/o")
+    assert flag(f, "--save_freq") == "1000"
