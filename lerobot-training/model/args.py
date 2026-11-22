@@ -40,7 +40,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--workers", type=int, default=None)
     p.add_argument("--task", type=unquote, default=None)
     p.add_argument("--policy", type=unquote, default="act", help="curated name or any lerobot policy type")
-    p.add_argument("--pretrained", type=unquote, default=None, help="override the curated base checkpoint")
+    p.add_argument("--pretrained", type=unquote, default=None, help="override the curated base checkpoint: a hub id, a local path, or viam:<org_id>/<model>@<version> "
+                   "(a Viam registry ML model, downloaded with the job's API key)")
     p.add_argument("--steps", type=int, default=None)
     p.add_argument("--batch_size", type=int, default=None)
     p.add_argument("--checkpoint", default=None, choices=["best", "last"],

@@ -37,13 +37,17 @@ policy that follows whichever instruction it is given; ACT and diffusion ignore 
 | `workers` | half the cores with `image_size` | conversion processes; otherwise the converter's choice |
 | `task` | unset | instruction for sequences without a `cmd:` or `task:` tag |
 | `policy` | `act` | a curated name (below) or any LeRobot policy type |
-| `pretrained` | the curated base | checkpoint to fine-tune (Hugging Face id or directory); the job downloads it |
+| `pretrained` | the curated base | checkpoint to fine-tune (Hugging Face id, directory, or `viam:<org_id>/<model>@<version>`); the job downloads it |
 | `steps` | LeRobot's | training steps |
 | `batch_size` | LeRobot's | per device |
 | `checkpoint` | `best` for `act`, else `last` | `best` packages the checkpoint with the lowest `eval_loss`; `last` packages the final one. See [Choosing a checkpoint](#choosing-a-checkpoint-when-to-trust-eval-loss) |
 | `early_stop_patience` | (off) | stop after this many consecutive evals without improvement; opting in for diffusion, smolvla, pi0, pi05 or cosmos3 logs a warning, since their eval loss is a weak signal |
 | `early_stop_min_delta` | `0` | an eval improves only if `eval_loss < best - min_delta` |
 | `extra` | unset | raw `lerobot-train` flags, applied last, e.g. `extra="'--policy.chunk_size=50 --policy.n_action_steps=50'"`. `--save_checkpoint` is rejected |
+
+To fine-tune from a model already in the Viam registry (for example a previous SmolVLA run), pass
+`pretrained=viam:<org_id>/<model_name>@<version>`. The job downloads the package with its own `API_KEY`/`API_KEY_ID`
+and uses the folder holding its `config.json` as the base checkpoint.
 
 Every run holds out 10% of episodes and reports `eval_loss` next to the training loss.
 
