@@ -25,6 +25,7 @@ from model.earlystop import EarlyStop, stop_group, watch
 from model.metrics import METRICS_FILE, model_metrics, read_rows, summarize
 from model.package import package
 from model.policies import DATASET_REPO_ID, train_flags
+from model.viam_package import resolve_pretrained
 
 logger = logging.getLogger("lerobot-training")
 PACKAGE_DIR = Path(__file__).resolve().parents[1]  # the dir holding `model/`
@@ -105,6 +106,8 @@ def main(argv: list[str] | None = None) -> None:
     out = args.model_output_directory
     out.mkdir(parents=True, exist_ok=True)
     cloud.check_components(args)  # pre-flight: reads only the Parquet files
+    # A registry checkpoint is downloaded first, so the flags and the pre-flight see a local path.
+    args.pretrained = resolve_pretrained(args.pretrained, Path(tempfile.mkdtemp(prefix="base-")))
     check_checkpoint(args)        # pre-flight: before the slow conversion
     with tempfile.TemporaryDirectory(prefix="lerobot-") as tmp:
         work = Path(tmp)
