@@ -45,7 +45,10 @@ def merge_adapter(pretrained: Path, out: Path) -> None:
     from lerobot.policies.factory import get_policy_class
     from peft import PeftModel
 
+    import torch
+
     cfg = PreTrainedConfig.from_pretrained(pretrained)  # the fine-tune's own features/chunking
+    cfg.dtype = torch.bfloat16  # pi05/cosmos3 build (and keep their fp32 modules) per config.dtype; saves bf16
     acfg = json.loads((pretrained / "adapter_config.json").read_text())
     kw = {"revision": acfg["revision"]} if acfg.get("revision") else {}  # same Hub commit as training
     policy = get_policy_class(cfg.type).from_pretrained(acfg["base_model_name_or_path"], config=cfg, **kw)
@@ -53,7 +56,14 @@ def merge_adapter(pretrained: Path, out: Path) -> None:
     # The fine-tune's config says use_peft=True (set by wrap_with_peft); left on, a loader
     # would look for an adapter that is no longer there.
     merged.config.use_peft = False
+    # A policy that ignores config.dtype (ACT) is all fp32 here; one that honours it is already
+    # bf16 bar the modules it keeps fp32 on purpose (pi05 vision tower), which a cast would undo.
+    floats = [p for p in merged.parameters() if p.is_floating_point()]
+    if all(p.dtype == torch.float32 for p in floats):
+        merged.to(torch.bfloat16)
     merged.save_pretrained(out)
-    for f in pretrained.iterdir():  # processors and their stats live beside the adapter
-        if f.name.startswith(("policy_preprocessor", "policy_postprocessor")):
-            shutil.copy2(f, out / f.name)
+    # Everything else beside the adapter is a processor artifact (policy_*processor*.json, their
+    # stats, and the tokenizer/ dir pi05 and cosmos3 declare): copy it all except what the
+    # adapter or the merged save owns. Same exclusions as the non-PEFT path.
+    skip = shutil.ignore_patterns("adapter_*", "config.json", "model*.safetensors", "train_config.json", "README.md")
+    shutil.copytree(pretrained, out, dirs_exist_ok=True, ignore=skip)

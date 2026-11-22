@@ -83,9 +83,9 @@ lengths (or versions), deploy each to `vla:policy`, and compare task success ove
 | `diffusion` | none | ignores task text |
 | `smolvla` | `lerobot/smolvla_base` | loads SmolVLM2 weights (cached in the image) |
 | `pi0` | `lerobot/pi0_base` | |
-| `pi05` | `lerobot/pi05_base` | LoRA (rank 32): a full fine-tune does not fit one 40 GB GPU; the adapter is merged at packaging |
-| `cosmos3` | `lerobot/Cosmos3-Nano` | policy type `cosmos3_nano`; bf16, gradient checkpointing |
-| `cosmos3_edge` | `lerobot/Cosmos3-Edge` | policy type `cosmos3_edge` |
+| `pi05` | `lerobot/pi05_base` | LoRA (rank 32, alpha 32, lr 2.5e-4 decaying to 2.5e-5): a full fine-tune does not fit one 40 GB GPU; the adapter is merged at packaging and saved in bf16. Chunk 20 / 20 steps (2 s at 10 Hz; LeRobot's LIBERO recipe is 50/10). Needs the full container: the gated PaliGemma tokenizer is cached there |
+| `cosmos3` | `lerobot/Cosmos3-Nano` | policy type `cosmos3_nano`; bf16, gradient checkpointing. 16.5B params: needs 80 GB GPUs (LoRA at batch 4 needs 64 GB); use `cosmos3_edge` on 40 GB. Selecting it logs a warning |
+| `cosmos3_edge` | `lerobot/Cosmos3-Edge` | policy type `cosmos3_edge`; LoRA (rank 16, alpha 32, lr 5e-4, no weight decay; a full fine-tune measures 47 GB at batch 32 on 80 GB), `use_state` on with STATE quantile-normalized, 10 inference steps, chunk 16 / 16 steps, bf16, gradient checkpointing. Runs in the slim-2 container (ACT, diffusion, smolvla plus transformers/diffusers). With `steps`, `scheduler_decay_steps` follows it (default 16k decays the lr to zero there; `extra` overrides) |
 
 `evo1` is not curated: its recipe is two-stage (stage 1 from `--policy.type=evo1`, stage 2 from the stage-1
 output) and there is no released LeRobot-format base checkpoint. Use `policy=evo1` with `extra` for the flags you need,
@@ -187,4 +187,5 @@ docker run --rm --platform linux/amd64 --shm-size=2g -v "$PWD":/work -w /work \
 ```
 
 Opt-in GPU smoke tests (`-m gpu`, need a CUDA device and large downloads): `LEROBOT_TEST_SMOLVLA=1` and
-`LEROBOT_TEST_COSMOS3=1` each turn on a 2-step `policy=smolvla` / `policy=cosmos3` run through `model.training.main`.
+`LEROBOT_TEST_COSMOS3=1` (`policy=cosmos3_edge`) and `LEROBOT_TEST_PI05=1` (pi05 LoRA, through packaging) each turn on a
+2-step run through `model.training.main`.

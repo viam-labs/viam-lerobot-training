@@ -76,6 +76,36 @@ def test_cosmos3_entries_follow_lerobot_docs():
         assert f["--accelerator.mixed_precision"] == "bf16"
 
 
+def test_cosmos3_decay_follows_steps_unless_extra_sets_it():
+    for policy in ("cosmos3", "cosmos3_edge"):
+        f = train_flags(args(policy=policy, steps=3000), dataset_root="/d", output_dir="/o")
+        assert flag(f, "--policy.scheduler_decay_steps") == "3000"
+        f = train_flags(args(policy=policy, steps=3000, extra=["--policy.scheduler_decay_steps=2000"]),
+                        dataset_root="/d", output_dir="/o")
+        assert flag(f, "--policy.scheduler_decay_steps") == "2000"
+        assert flag(train_flags(args(policy=policy), dataset_root="/d", output_dir="/o"),
+                    "--policy.scheduler_decay_steps") is None
+    assert flag(train_flags(args(policy="pi05", steps=3000), dataset_root="/d", output_dir="/o"),
+                "--policy.scheduler_decay_steps") is None
+
+
+def test_nano_warns_about_gpu_memory_edge_does_not(caplog):
+    train_flags(args(policy="cosmos3"), dataset_root="/d", output_dir="/o")
+    assert "needs 80 GB GPUs; use cosmos3_edge on 40 GB" in caplog.text
+    caplog.clear()
+    train_flags(args(policy="cosmos3_edge"), dataset_root="/d", output_dir="/o")
+    assert "80 GB" not in caplog.text
+
+
+def test_pi05_and_edge_recipes():
+    p = CURATED["pi05"]
+    assert (p["--peft.lora_alpha"], p["--policy.optimizer_lr"], p["--policy.scheduler_decay_lr"]) == ("32", "2.5e-4", "2.5e-5")
+    assert p["--policy.chunk_size"] == p["--policy.n_action_steps"] == "20"
+    e = CURATED["cosmos3_edge"]
+    assert e["--peft.method_type"] == "LORA" and e["--policy.use_state"] == "true"
+    assert int(e["--policy.chunk_size"]) % 4 == 0 and e["--policy.n_action_steps"] == e["--policy.chunk_size"]
+
+
 @pytest.mark.lerobot
 @pytest.mark.parametrize("policy", CURATED)
 def test_every_flag_parses_with_lerobots_config(policy):
@@ -85,6 +115,10 @@ def test_every_flag_parses_with_lerobots_config(policy):
 
     argv = train_flags(args(policy=policy), dataset_root="/d", output_dir="/o")
     cfg = draccus.parse(config_class=TrainPipelineConfig, args=argv)
+    if policy == "cosmos3_edge":
+        from lerobot.configs.types import NormalizationMode as N
+        assert cfg.policy.normalization_mapping == {"VISUAL": N.IDENTITY, "STATE": N.QUANTILES, "ACTION": N.QUANTILES}
+        assert cfg.policy.use_state and cfg.peft.lora_alpha == 32 and cfg.policy.chunk_size == 16
     assert cfg.dataset.eval_split == 0.1 and cfg.eval_steps == cfg.save_freq == (5000 if policy in ("pi0", "cosmos3", "cosmos3_edge") else 1000)
 
 

@@ -100,9 +100,21 @@ def test_peft_run_is_merged_into_a_loadable_plain_checkpoint(tmp_path):
     assert r.returncode == 0, r.stderr[-4000:]
     assert (run2 / "checkpoints/last/pretrained_model/adapter_config.json").exists()
 
+    pm = run2 / "checkpoints/last/pretrained_model"  # what pi05/cosmos3 add beside the adapter
+    (pm / "tokenizer").mkdir()
+    (pm / "tokenizer" / "tokenizer.json").write_text("{}")
+    (pm / "policy_extra_artifact.bin").write_bytes(b"x")
     out = tmp_path / "out"; out.mkdir()
     package(run2, ds, out)
-    assert json.loads((out / "config.json").read_text())["use_peft"] is False
+    assert (out / "tokenizer" / "tokenizer.json").is_file() and (out / "policy_extra_artifact.bin").is_file()
+    assert (out / "policy_preprocessor.json").is_file()
+    assert not (out / "adapter_config.json").exists() and not (out / "train_config.json").exists()
+    assert not (out / "README.md").exists()
+    cfg_json = json.loads((out / "config.json").read_text())
+    assert cfg_json["use_peft"] is False and cfg_json["dtype"] == "bfloat16"
+    from safetensors import safe_open
+    with safe_open(out / "model.safetensors", "pt") as f:
+        assert {f.get_slice(k).get_dtype() for k in f.keys()} == {"BF16"}
     assert (out / "model.safetensors").exists()
     assert not list(out.glob("adapter_*"))
 

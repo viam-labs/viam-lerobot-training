@@ -53,15 +53,44 @@ CURATED: dict[str, dict[str, str]] = {
     # Full fine-tunes write big checkpoints, and checkpoint=best saves at every eval: evaluate less often.
     "pi0": {"--policy.type": "pi0", "--policy.pretrained_path": "lerobot/pi0_base", "--eval_steps": "5000"},
     # LoRA: a full pi05 fine-tune does not fit one 40 GB GPU. package.py merges the adapter.
+    # r=32 with the default lora_alpha (8) scales the adapter by 0.25 and trains ~2.7M params at the full
+    # fine-tune lr; alpha=r and the LoRA lr (10x the base 2.5e-5, decaying to 2.5e-6 -> 2.5e-5) fix that.
+    # chunk_size/n_action_steps 20 is 2 s at 10 Hz, our ACT horizon (LeRobot's LIBERO recipe is 50/10).
     "pi05": {
         "--policy.type": "pi05",
         "--policy.pretrained_path": "lerobot/pi05_base",
         "--peft.method_type": "LORA",
         "--peft.r": "32",
+        "--peft.lora_alpha": "32",
+        "--policy.optimizer_lr": "2.5e-4",
+        "--policy.scheduler_decay_lr": "2.5e-5",
+        "--policy.chunk_size": "20",
+        "--policy.n_action_steps": "20",
     },
+    # Nano is 16.5B params: 80 GB GPUs (LoRA at batch 4 needs 64 GB). train_flags warns.
     "cosmos3": {"--policy.type": "cosmos3_nano", "--policy.pretrained_path": "lerobot/Cosmos3-Nano", **_COSMOS3},
-    "cosmos3_edge": {"--policy.type": "cosmos3_edge", "--policy.pretrained_path": "lerobot/Cosmos3-Edge", **_COSMOS3},
+    # LoRA (cosmos3.mdx recipe): a full fine-tune measures 47 GB at batch 32 on 80 GB, over our 40 GB.
+    # use_state is off by default, so an absolute-pose policy would never see the state. A dict flag
+    # replaces the whole default mapping, so all three keys are given (VISUAL/ACTION as the defaults).
+    # chunk_size must be a multiple of the VAE temporal compression (4).
+    "cosmos3_edge": {
+        "--policy.type": "cosmos3_edge",
+        "--policy.pretrained_path": "lerobot/Cosmos3-Edge",
+        **_COSMOS3,
+        "--peft.method_type": "LORA",
+        "--peft.r": "16",
+        "--peft.lora_alpha": "32",
+        "--policy.optimizer_lr": "5e-4",
+        "--policy.optimizer_weight_decay": "0",
+        "--policy.use_state": "true",
+        "--policy.normalization_mapping": '{"VISUAL":"IDENTITY","STATE":"QUANTILES","ACTION":"QUANTILES"}',
+        "--policy.num_inference_steps": "10",
+        "--policy.chunk_size": "16",
+        "--policy.n_action_steps": "16",
+    },
 }
+
+COSMOS3 = ("cosmos3", "cosmos3_edge")
 
 # Denoising / flow-matching losses: sampled at random noise levels, a weak model-selection signal.
 GENERATIVE = {"diffusion", "smolvla", "pi0", "pi05", "cosmos3", "cosmos3_edge"}
@@ -106,9 +135,13 @@ def train_flags(args, *, dataset_root, output_dir, warn=True) -> list[str]:
         flags["--steps"] = str(args.steps)
         if "--eval_steps" in CURATED.get(args.policy, {}):  # a short run still logs eval loss
             flags["--eval_steps"] = str(min(int(flags["--eval_steps"]), max(1, args.steps // 5)))
+    if args.steps is not None and args.policy in COSMOS3:  # the LR decays to zero at decay_steps (default 16k)
+        flags["--policy.scheduler_decay_steps"] = str(args.steps)
     if args.batch_size is not None:
         flags["--batch_size"] = str(args.batch_size)
     flags.update(_as_dict(args.extra))
+    if warn and args.policy == "cosmos3":
+        logger.warning("cosmos3 (Nano) needs 80 GB GPUs; use cosmos3_edge on 40 GB")
     out = [k if v is None else f"{k}={v}" for k, v in flags.items()]
     if warn and args.early_stop_patience > 0 and args.policy in GENERATIVE:
         logger.warning("early stopping on eval loss is a weak signal for %s: its loss is sampled at random noise "
