@@ -21,7 +21,7 @@ from pathlib import Path
 
 from model import cloud
 from model.args import parse_args
-from model.earlystop import EarlyStop, checkpoint_dirs, is_complete, watch
+from model.earlystop import EarlyStop, stop_group, watch
 from model.metrics import METRICS_FILE, model_metrics, read_rows, summarize
 from model.package import package
 from model.policies import DATASET_REPO_ID, train_flags
@@ -77,7 +77,7 @@ def checkpoint_config(base: str) -> dict:
 
 def check_checkpoint(args: argparse.Namespace) -> None:
     """Fail before the slow conversion if the base checkpoint or n_action_steps is unusable."""
-    flags = dict(f.partition("=")[::2] for f in train_flags(args, dataset_root="-", output_dir="-"))
+    flags = dict(f.partition("=")[::2] for f in train_flags(args, dataset_root="-", output_dir="-", warn=False))
     base = flags.get("--policy.pretrained_path") or flags.get("--policy.path")
     if not base:
         return
@@ -93,6 +93,7 @@ def check_checkpoint(args: argparse.Namespace) -> None:
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # a cancelled job unwinds through the child cleanup
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     faulthandler.enable()
     start = time.monotonic()
@@ -131,30 +132,29 @@ def main(argv: list[str] | None = None) -> None:
         proc = subprocess.Popen(launch_cmd(gpus) + flags, start_new_session=True,
                                 env={**os.environ, "VIAM_METRICS_PATH": str(metrics_path), "PYTHONPATH": pythonpath})
         try:
-            stop_step, best_ckpt = watch(proc, metrics_path, run_dir / "checkpoints", es,
+            stop_step, saved_best = watch(proc, metrics_path, run_dir / "checkpoints", es,
                                          prune_old=args.checkpoint == "best" or args.early_stop_patience > 0)
         except BaseException:
-            if proc.poll() is None:
-                os.killpg(proc.pid, signal.SIGKILL)
+            stop_group(proc, 60)  # SIGTERM first: the ranks sit in their own sessions
             raise
         if proc.returncode != 0 and stop_step is None:  # a non-zero exit after our own stop is expected
             raise SystemExit(f"lerobot-train exited {proc.returncode}; see its output above")
         rows = read_rows(metrics_path)
         if not rows:
             raise SystemExit("training finished but logged no metrics: the ViamLogger seam is broken")
-        step, which = None, "last"
-        if args.checkpoint == "best" and es.best_step is None:
-            logger.info("--checkpoint best: no eval rows were logged; packaging the last checkpoint")
-        elif args.checkpoint == "best":
-            ckpt = checkpoint_dirs(run_dir / "checkpoints").get(es.best_step)
-            if ckpt is not None and is_complete(ckpt):
-                step, which = es.best_step, "best"
-            elif best_ckpt is not None:
-                logger.info("no checkpoint at best eval step %s (--save_freq vs --eval_steps); packaging step %s",
-                            es.best_step, best_ckpt)
-                step, which = best_ckpt, "best"
+        step, which, note = None, "last", None
+        if args.checkpoint == "best":
+            if es.best_step is None:
+                note = "no finite eval_loss was logged; packaged the last checkpoint"
+            elif saved_best is None:
+                note = f"no complete checkpoint at any eval step (best {es.best_step}); packaged the last checkpoint"
             else:
-                logger.info("no checkpoint at best eval step %s; packaging the last checkpoint", es.best_step)
+                step, which = saved_best, "best"
+                if saved_best != es.best_step:
+                    note = (f"no checkpoint at best eval step {es.best_step} (--save_freq vs --eval_steps); "
+                            f"packaged step {saved_best}, the lowest eval_loss with a checkpoint")
+            if note:
+                logger.info("--checkpoint best: %s", note)
         packaged = package(run_dir, work / "dataset", out, step)
     (out / METRICS_FILE).write_text(json.dumps(model_metrics(rows)))
     meta = {
@@ -162,7 +162,7 @@ def main(argv: list[str] | None = None) -> None:
         "episodes": summary.episodes_written, "frames": summary.frames_written,
         "skipped_sequences": len(summary.skipped), "tasks": sorted(summary.tasks_written),
         "device": "cuda" if gpus else "cpu", "gpus": gpus,
-        "checkpoint": which, "packaged_step": packaged, "best_eval_step": es.best_step,
+        "checkpoint": which, "checkpoint_note": note, "packaged_step": packaged, "best_eval_step": es.best_step,
         "stopped_early": stop_step is not None, "stop_step": stop_step,
         "early_stop_patience": args.early_stop_patience,
         "wall_time_s": round(time.monotonic() - start), "versions": pkg_versions,

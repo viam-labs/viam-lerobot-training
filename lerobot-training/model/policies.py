@@ -29,6 +29,7 @@ _COSMOS3 = {
     "--policy.load_action_modules": "false",  # base action modules are untrained (cosmos3.mdx:75)
     "--policy.gradient_checkpointing": "true",
     "--accelerator.mixed_precision": "bf16",
+    "--eval_steps": "5000",  # full fine-tune: see pi0
 }
 
 # evo1 is deliberately not curated: its docs (evo1.mdx) are a two-stage recipe (stage1 from
@@ -49,7 +50,8 @@ CURATED: dict[str, dict[str, str]] = {
         # an fp32 VLM. The SmolVLM2 download it triggers is pre-cached in the training image (container/Dockerfile).
         "--policy.load_vlm_weights": "true",
     },
-    "pi0": {"--policy.type": "pi0", "--policy.pretrained_path": "lerobot/pi0_base"},
+    # Full fine-tunes write big checkpoints, and checkpoint=best saves at every eval: evaluate less often.
+    "pi0": {"--policy.type": "pi0", "--policy.pretrained_path": "lerobot/pi0_base", "--eval_steps": "5000"},
     # LoRA: a full pi05 fine-tune does not fit one 40 GB GPU. package.py merges the adapter.
     "pi05": {
         "--policy.type": "pi05",
@@ -79,16 +81,14 @@ def _as_dict(flags: list[str]) -> dict[str, str | None]:
 
 
 def _value(flags: list[str], key: str) -> str | None:
-    """A flag's value in a rendered list, from `--k=v` or `--k v`."""
-    for i, f in enumerate(flags):
+    """A flag's value in a rendered list (_as_dict already folded `--k v` into `--k=v`)."""
+    for f in flags:
         if f.startswith(key + "="):
             return f.partition("=")[2]
-        if f == key and i + 1 < len(flags):
-            return flags[i + 1]
     return None
 
 
-def train_flags(args, *, dataset_root, output_dir) -> list[str]:
+def train_flags(args, *, dataset_root, output_dir, warn=True) -> list[str]:
     flags = {
         **FIXED,
         "--dataset.repo_id": DATASET_REPO_ID,
@@ -112,7 +112,7 @@ def train_flags(args, *, dataset_root, output_dir) -> list[str]:
         if saves is None and evals is not None:
             out.append(f"--save_freq={evals}")
         elif saves is not None and evals is not None and evals.isdigit() and saves.isdigit() \
-                and int(evals) > 0 and int(saves) % int(evals):
-            logger.warning("--save_freq=%s is not a multiple of --eval_steps=%s: the best checkpoint can only "
-                           "come from steps that have both a save and an eval", saves, evals)
+                and int(saves) > 0 and int(evals) % int(saves) and warn:
+            logger.warning("--eval_steps=%s is not a multiple of --save_freq=%s: the best checkpoint can only "
+                           "come from steps that have both a save and an eval", evals, saves)
     return out

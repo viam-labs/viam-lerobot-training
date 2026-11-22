@@ -30,6 +30,7 @@ class EarlyStop:
         self.best_loss = math.inf
         self.stale = 0
         self.last_step: int | None = None  # the newest eval step seen
+        self.losses: dict[int, float] = {}  # finite eval losses by step
 
     def update(self, rows: list[dict]) -> bool:
         for r in rows:
@@ -37,6 +38,8 @@ class EarlyStop:
             if r.get("mode") != "eval" or not isinstance(loss, (int, float)):
                 continue
             self.last_step = r.get("step")
+            if math.isfinite(loss) and isinstance(self.last_step, int):
+                self.losses[self.last_step] = loss
             if math.isfinite(loss) and loss < self.best_loss - self.min_delta:
                 self.best_step, self.best_loss, self.stale = self.last_step, loss, 0
             else:
@@ -46,12 +49,22 @@ class EarlyStop:
 
 def checkpoint_dirs(ckpts: Path) -> dict[int, Path]:
     """Step -> dir. Padding varies with the run's total steps, so parse the name."""
-    return {int(d.name): d for d in ckpts.iterdir() if d.name.isdigit() and d.is_dir() and not d.is_symlink()} \
-        if ckpts.is_dir() else {}
+    if not ckpts.is_dir():
+        return {}
+    return {int(d.name): d for d in ckpts.iterdir() if d.name.isdigit() and d.is_dir() and not d.is_symlink()}
 
 
 def is_complete(d: Path) -> bool:
     return (d / "pretrained_model").is_dir() and (d / "training_state").is_dir()
+
+
+def best_saved(es: EarlyStop, ckpts: Path) -> int | None:
+    """The best eval step if it has a complete checkpoint, else the lowest-loss step that does."""
+    dirs = checkpoint_dirs(ckpts)
+    saved = {s: l for s, l in es.losses.items() if s in dirs and is_complete(dirs[s])}
+    if es.best_step in saved:
+        return es.best_step
+    return min(saved, key=lambda s: (saved[s], s), default=None)
 
 
 def prune(ckpts: Path, keep: set[int | None]) -> None:
@@ -59,53 +72,78 @@ def prune(ckpts: Path, keep: set[int | None]) -> None:
 
     Never touches the last target or anything newer (the one being written), or incomplete dirs.
     """
-    last = ckpts / "last"
-    if not last.exists():  # also briefly true while lerobot re-points the link
+    try:  # lerobot re-points `last` by unlink then symlink; a missing link means "not now"
+        newest = int(Path(os.readlink(ckpts / "last")).name)
+    except (OSError, ValueError):
         return
-    newest = int(last.resolve().name)
     for step, d in checkpoint_dirs(ckpts).items():
         if step < newest and step not in keep and is_complete(d):
             shutil.rmtree(d, ignore_errors=True)
 
 
+def _sweep(proc: subprocess.Popen) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:
+        pass
+
+
 def stop_group(proc: subprocess.Popen, grace: float) -> None:
-    """SIGTERM the child's process group (accelerate + workers), SIGKILL after `grace` seconds."""
-    for sig, wait in ((signal.SIGTERM, grace), (signal.SIGKILL, None)):
-        try:
-            os.killpg(proc.pid, sig)
-            proc.wait(timeout=wait)
-            return
-        except ProcessLookupError:
-            return
-        except subprocess.TimeoutExpired:
-            continue
+    """Stop the child's process group: SIGTERM, then SIGKILL after `grace` seconds.
+
+    SIGTERM is the real stop: torch elastic starts each DDP rank in its own session, so the group
+    holds only accelerate and the elastic agent, and the agent forwards SIGTERM to the ranks. A
+    SIGKILL reaches only those two and would orphan the ranks, so it is the last resort. Ends with
+    one best-effort SIGKILL sweep for anything still in the group.
+    """
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+        proc.wait(timeout=grace)
+    except ProcessLookupError:
+        pass
+    except subprocess.TimeoutExpired:
+        _sweep(proc)
+        proc.wait()
+    _sweep(proc)
 
 
 def watch(proc: subprocess.Popen, metrics_path: Path, ckpts: Path, es: EarlyStop, *,
           prune_old: bool = True, poll: float = 5.0, grace: float = 60.0) -> tuple[int | None, int | None]:
-    """Block until `proc` exits. Returns (stop_step, best_ckpt_step).
+    """Block until `proc` exits. Returns (stop_step, saved_best_step).
 
-    stop_step is set when we stopped the run; best_ckpt_step is the newest best eval step whose
-    checkpoint was seen complete (the best step itself can lack one if --save_freq is not a
-    multiple of --eval_steps).
+    stop_step is set when we stopped the run. saved_best_step is the best eval step if its
+    checkpoint is complete, else the lowest-loss step that has one (the best step can lack a save
+    if --save_freq does not line up with --eval_steps), else None.
+    A poll that fails is logged and skipped: a watcher bug must never take down training.
     """
-    seen, stop_step, best_ckpt = 0, None, None
+    seen = 0
+
+    def saved():
+        try:
+            return best_saved(es, ckpts)
+        except Exception:
+            logger.warning("watcher: could not scan checkpoints", exc_info=True)
+
     while True:
         done = proc.poll() is not None
-        rows = read_rows(metrics_path)
-        stop = es.update(rows[seen:])
-        seen = len(rows)
-        best_dir = checkpoint_dirs(ckpts).get(es.best_step)
-        if best_dir is not None and is_complete(best_dir):
-            best_ckpt = es.best_step
-        if prune_old:
-            prune(ckpts, {es.best_step, best_ckpt})
+        stop = False
+        try:
+            rows = read_rows(metrics_path)
+            stop = es.update(rows[seen:])
+            seen = len(rows)
+            if prune_old:
+                prune(ckpts, {es.best_step, best_saved(es, ckpts)})
+        except Exception:
+            logger.warning("watcher: poll failed; continuing", exc_info=True)
         if done:
-            return stop_step, best_ckpt
+            return None, saved()
         if stop:
-            stop_step = es.last_step
-            logger.info("early stop: %d evals without improvement; best eval_loss %.5g at step %s; stopping at step %s",
-                        es.patience, es.best_loss, es.best_step, stop_step)
+            if es.best_step is None:
+                logger.info("early stop: %d evals in a row without a finite eval_loss; stopping at step %s",
+                            es.patience, es.last_step)
+            else:
+                logger.info("early stop: %d evals without improvement; best eval_loss %.5g at step %s; "
+                            "stopping at step %s", es.patience, es.best_loss, es.best_step, es.last_step)
             stop_group(proc, grace)
-            return stop_step, best_ckpt
+            return es.last_step, saved()
         time.sleep(poll)

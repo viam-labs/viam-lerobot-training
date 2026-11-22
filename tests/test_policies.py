@@ -85,7 +85,7 @@ def test_every_flag_parses_with_lerobots_config(policy):
 
     argv = train_flags(args(policy=policy), dataset_root="/d", output_dir="/o")
     cfg = draccus.parse(config_class=TrainPipelineConfig, args=argv)
-    assert cfg.dataset.eval_split == 0.1 and cfg.eval_steps == 1000
+    assert cfg.dataset.eval_split == 0.1 and cfg.eval_steps == cfg.save_freq == (5000 if policy in ("pi0", "cosmos3", "cosmos3_edge") else 1000)
 
 
 def test_save_freq_follows_eval_steps_for_best():
@@ -97,12 +97,25 @@ def test_save_freq_follows_eval_steps_for_best():
     assert "--save_freq=250" in f and flag(f, "--eval_steps") == "250"
 
 
-def test_explicit_save_freq_is_kept_and_warned_when_misaligned(caplog):
+def test_explicit_save_freq_is_kept_and_warned_when_evals_lack_a_save(caplog):
     f = train_flags(args(extra=["--save_freq=1500"]), dataset_root="/d", output_dir="/o")
     assert flag(f, "--save_freq") == "1500" and "not a multiple" in caplog.text
     caplog.clear()
-    train_flags(args(extra=["--save_freq=2000"]), dataset_root="/d", output_dir="/o")
+    train_flags(args(extra=["--save_freq=2000"]), dataset_root="/d", output_dir="/o")  # every other eval has a save
+    assert "not a multiple" in caplog.text
+    caplog.clear()
+    train_flags(args(extra=["--save_freq=500"]), dataset_root="/d", output_dir="/o")  # every eval has a save
+    train_flags(args(extra=["--save_freq=1500"]), dataset_root="/d", output_dir="/o", warn=False)
     assert "not a multiple" not in caplog.text
+
+
+@pytest.mark.parametrize("policy, steps", [("pi0", "5000"), ("cosmos3", "5000"), ("cosmos3_edge", "5000"),
+                                           ("pi05", "1000"), ("act", "1000")])
+def test_full_finetunes_eval_and_save_less_often(policy, steps):
+    f = train_flags(args(policy=policy), dataset_root="/d", output_dir="/o")
+    assert flag(f, "--eval_steps") == flag(f, "--save_freq") == steps
+    f = train_flags(args(policy=policy, extra=["--eval_steps=200"]), dataset_root="/d", output_dir="/o")
+    assert flag(f, "--save_freq") == "200"
 
 
 def test_last_without_patience_leaves_save_freq_to_lerobot():

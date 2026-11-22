@@ -50,8 +50,8 @@ Every run holds out 10% of episodes and reports `eval_loss` next to the training
 That eval loss picks the checkpoint (`checkpoint=best`) and can stop the run (`early_stop_patience`). Checkpoints are
 saved at every eval (`save_freq` follows `eval_steps`, 1000 unless `extra` changes it), and only the best and the newest
 stay on disk. Eval loss is a proxy: for rollout success, evaluate on the robot or in sim. Large policies (pi05, cosmos3)
-write big checkpoints, so saving every 1000 steps costs time; raise `eval_steps` through `extra` for them. A `save_freq`
-in `extra` is kept, but the best checkpoint can then only come from steps that have both a save and an eval.
+write big checkpoints, so saving at every eval costs time: pi0, cosmos3 and cosmos3_edge (full fine-tunes) default to `eval_steps=5000`, and you can raise `eval_steps` through `extra` for any policy (pi05 is LoRA, so its checkpoints stay small). A `save_freq`
+in `extra` is kept, but the best checkpoint can then only come from steps that have both a save and an eval. When `steps` is not a multiple of `eval_steps`, the final save has no eval and is never a `best` candidate.
 
 ### Curated policies
 
