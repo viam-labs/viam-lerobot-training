@@ -8,6 +8,7 @@ import pytest
 
 from export_fixture import build_export, local_files
 from model import training
+from model.earlystop import watch
 from model.args import parse_args
 
 DATA = ["--binary_data_file=b", "--tabular_data_file=t", "--sequences_file=s", "--model_output_directory=o",
@@ -64,6 +65,84 @@ def test_no_convertible_episodes_hint(monkeypatch, tmp_path):
         training.main([*files, f"--model_output_directory={tmp_path / 'out'}", "--arm=follower-arm", "--cameras=cam"])
 
 
+FAKE_TRAIN = """
+import json, os, sys, time
+sc = json.loads(os.environ["FAKE_SCENARIO"])
+run = next(a.split("=", 1)[1] for a in sys.argv if a.startswith("--output_dir="))
+ck = os.path.join(run, "checkpoints"); os.makedirs(ck)
+for step, loss in sc["evals"]:  # eval first, then save, as lerobot does
+    with open(os.environ["VIAM_METRICS_PATH"], "a") as f:
+        f.write(json.dumps({"step": step, "mode": "eval", "eval_loss": loss}) + "\\n")
+    if step in sc["saves"]:
+        d = os.path.join(ck, "%06d" % step)
+        os.makedirs(d + "/pretrained_model"); os.makedirs(d + "/training_state")
+        open(d + "/pretrained_model/model.safetensors", "w").write(str(step))
+        os.symlink("%06d" % step, ck + "/last.tmp"); os.replace(ck + "/last.tmp", ck + "/last")
+    time.sleep(0.2)
+if sc["hang"]:
+    time.sleep(60)
+"""
+
+
+def run_fake_train(monkeypatch, tmp_path, scenario, *flags):
+    from types import SimpleNamespace
+
+    def fake_convert(args, export_dir, dataset_root):
+        (dataset_root / "meta").mkdir(parents=True)
+        (dataset_root / "meta" / "info.json").write_text("{}")
+        return SimpleNamespace(episodes_written=1, frames_written=1, skipped=[], tasks_written={"t"})
+
+    monkeypatch.setenv("FAKE_SCENARIO", json.dumps(scenario))
+    monkeypatch.setattr(training, "convert", fake_convert)
+    monkeypatch.setattr(training, "launch_cmd", lambda gpus: [sys.executable, "-c", FAKE_TRAIN])
+    monkeypatch.setattr(training, "watch", lambda *a, **k: watch(*a, **{**k, "poll": 0.05, "grace": 5}))
+    monkeypatch.setattr(training, "versions", lambda: {})
+    monkeypatch.setattr(training.cloud, "gpu_count_and_diagnostics", lambda: 0)
+    monkeypatch.setattr(training.cloud, "check_components", lambda a: None)
+    monkeypatch.setattr(training.cloud, "resolve_export_dir", lambda a, w: w)
+    out = tmp_path / "out"
+    training.main([*DATA[:3], f"--model_output_directory={out}", "--arm=follower-arm", "--cameras=cam", *flags])
+    return out, json.loads((out / "train_metadata.json").read_text())
+
+
+def test_main_stops_early_and_falls_back_when_the_best_step_has_no_save(monkeypatch, tmp_path):
+    # best eval is step 30 but only steps 20 and 40 were saved: package 40, the lowest loss with a save
+    out, meta = run_fake_train(
+        monkeypatch, tmp_path,
+        {"evals": [[10, 1.0], [20, 0.9], [30, 0.5], [40, 0.8], [50, 0.9]], "saves": [20, 40], "hang": True},
+        "--early_stop_patience=2")
+    assert (out / "model.safetensors").read_text() == "40"
+    assert (meta["checkpoint"], meta["packaged_step"], meta["best_eval_step"]) == ("best", 40, 30)
+    assert (meta["stopped_early"], meta["stop_step"], meta["early_stop_patience"]) == (True, 50, 2)
+    assert "step 30" in meta["checkpoint_note"]
+
+
+def test_main_packages_the_best_checkpoint_of_a_finished_run(monkeypatch, tmp_path):
+    out, meta = run_fake_train(
+        monkeypatch, tmp_path,
+        {"evals": [[10, 1.0], [20, 0.5], [30, 0.7]], "saves": [10, 20, 30], "hang": False})
+    assert (out / "model.safetensors").read_text() == "20"
+    assert (meta["packaged_step"], meta["best_eval_step"], meta["stopped_early"], meta["stop_step"]) == (20, 20, False, None)
+    assert meta["checkpoint_note"] is None
+
+
+def test_main_checkpoint_last_packages_the_final_step(monkeypatch, tmp_path):
+    out, meta = run_fake_train(
+        monkeypatch, tmp_path,
+        {"evals": [[10, 0.5], [20, 0.7]], "saves": [10, 20], "hang": False}, "--checkpoint=last")
+    assert (out / "model.safetensors").read_text() == "20"
+    assert (meta["checkpoint"], meta["packaged_step"], meta["best_eval_step"]) == ("last", 20, 10)
+
+
+def test_main_without_a_finite_eval_loss_packages_last_and_says_so(monkeypatch, tmp_path):
+    out, meta = run_fake_train(
+        monkeypatch, tmp_path,
+        {"evals": [[10, float("nan")], [20, float("nan")]], "saves": [10, 20], "hang": False})
+    assert (out / "model.safetensors").read_text() == "20"
+    assert (meta["checkpoint"], meta["best_eval_step"]) == ("last", None)
+    assert "no finite eval_loss" in meta["checkpoint_note"]
+
+
 @pytest.mark.lerobot
 def test_end_to_end_act(tmp_path):
     export = build_export(tmp_path, ["cam"], n_sequences=5)
@@ -72,7 +151,7 @@ def test_end_to_end_act(tmp_path):
     t0 = time.monotonic()
     training.main([*files, f"--model_output_directory={out}", "--arm=follower-arm", "--cameras=cam",
                    "--policy=act", "--steps=4", "--batch_size=2", "--image_size=64",
-                   f"--extra='{TINY_ACT} --eval_steps=2 --log_freq=1 --save_freq=4'"])
+                   f"--extra='{TINY_ACT} --eval_steps=2 --log_freq=1'"])
     print(f"smoke runtime: {time.monotonic() - t0:.1f}s")
     for name in ("config.json", "model.safetensors", "meta/info.json", "model_metrics.json"):
         assert (out / name).is_file(), name
@@ -81,6 +160,8 @@ def test_end_to_end_act(tmp_path):
     meta = json.loads((out / "train_metadata.json").read_text())
     assert math.isfinite(meta["final_loss"])
     assert meta["episodes"] == 5 and meta["policy"] == "act"
+    assert meta["checkpoint"] == "best" and meta["packaged_step"] == meta["best_eval_step"] in (2, 4)
+    assert meta["stopped_early"] is False and meta["stop_step"] is None and meta["early_stop_patience"] == 0
     assert "02655292c" in meta["versions"]["lerobot"]
     assert not any(p.is_symlink() for p in out.rglob("*"))
     assert not any("training_state" in p.parts for p in out.rglob("*"))

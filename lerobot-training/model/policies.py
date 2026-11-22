@@ -8,6 +8,10 @@ train_metadata.json should show one value).
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger("lerobot-training")
+
 DATASET_REPO_ID = "viam/dataset"  # the converter and lerobot-train must agree on it
 
 # Every run holds out episodes and reports eval_loss: Viam charts it next to the train loss.
@@ -25,6 +29,7 @@ _COSMOS3 = {
     "--policy.load_action_modules": "false",  # base action modules are untrained (cosmos3.mdx:75)
     "--policy.gradient_checkpointing": "true",
     "--accelerator.mixed_precision": "bf16",
+    "--eval_steps": "5000",  # full fine-tune: see pi0
 }
 
 # evo1 is deliberately not curated: its docs (evo1.mdx) are a two-stage recipe (stage1 from
@@ -45,7 +50,8 @@ CURATED: dict[str, dict[str, str]] = {
         # an fp32 VLM. The SmolVLM2 download it triggers is pre-cached in the training image (container/Dockerfile).
         "--policy.load_vlm_weights": "true",
     },
-    "pi0": {"--policy.type": "pi0", "--policy.pretrained_path": "lerobot/pi0_base"},
+    # Full fine-tunes write big checkpoints, and checkpoint=best saves at every eval: evaluate less often.
+    "pi0": {"--policy.type": "pi0", "--policy.pretrained_path": "lerobot/pi0_base", "--eval_steps": "5000"},
     # LoRA: a full pi05 fine-tune does not fit one 40 GB GPU. package.py merges the adapter.
     "pi05": {
         "--policy.type": "pi05",
@@ -57,18 +63,35 @@ CURATED: dict[str, dict[str, str]] = {
     "cosmos3_edge": {"--policy.type": "cosmos3_edge", "--policy.pretrained_path": "lerobot/Cosmos3-Edge", **_COSMOS3},
 }
 
+# Denoising / flow-matching losses: sampled at random noise levels, a weak model-selection signal.
+GENERATIVE = {"diffusion", "smolvla", "pi0", "pi05", "cosmos3", "cosmos3_edge"}
+
 BASE_FLAGS = ("--policy.path", "--policy.pretrained_path")
 
 
 def _as_dict(flags: list[str]) -> dict[str, str | None]:
-    out = {}
+    out: dict[str, str | None] = {}
+    key = None
     for f in flags:
-        key, eq, value = f.partition("=")
-        out[key] = value if eq else None  # a bare `--foo` stays bare
+        if f.startswith("--"):
+            key, eq, value = f.partition("=")
+            out[key] = value if eq else None  # a bare `--foo` stays bare unless a value follows
+        elif key is not None and out[key] is None:
+            out[key] = f  # `--k v`
+        else:
+            out[f] = None
     return out
 
 
-def train_flags(args, *, dataset_root, output_dir) -> list[str]:
+def _value(flags: list[str], key: str) -> str | None:
+    """A flag's value in a rendered list (_as_dict already folded `--k v` into `--k=v`)."""
+    for f in flags:
+        if f.startswith(key + "="):
+            return f.partition("=")[2]
+    return None
+
+
+def train_flags(args, *, dataset_root, output_dir, warn=True) -> list[str]:
     flags = {
         **FIXED,
         "--dataset.repo_id": DATASET_REPO_ID,
@@ -81,7 +104,23 @@ def train_flags(args, *, dataset_root, output_dir) -> list[str]:
         flags[base] = args.pretrained
     if args.steps is not None:
         flags["--steps"] = str(args.steps)
+        if "--eval_steps" in CURATED.get(args.policy, {}):  # a short run still logs eval loss
+            flags["--eval_steps"] = str(min(int(flags["--eval_steps"]), max(1, args.steps // 5)))
     if args.batch_size is not None:
         flags["--batch_size"] = str(args.batch_size)
     flags.update(_as_dict(args.extra))
-    return [k if v is None else f"{k}={v}" for k, v in flags.items()]
+    out = [k if v is None else f"{k}={v}" for k, v in flags.items()]
+    if warn and args.early_stop_patience > 0 and args.policy in GENERATIVE:
+        logger.warning("early stopping on eval loss is a weak signal for %s: its loss is sampled at random noise "
+                       "levels or timesteps, and its minimum can come very early; judge by rollouts", args.policy)
+    if args.checkpoint == "best" or args.early_stop_patience > 0:
+        # Eval picks the checkpoint, so save wherever it evaluates (eval runs first, then save).
+        evals = _value(out, "--eval_steps")
+        saves = _value(out, "--save_freq")
+        if saves is None and evals is not None:
+            out.append(f"--save_freq={evals}")
+        elif saves is not None and evals is not None and evals.isdigit() and saves.isdigit() \
+                and int(saves) > 0 and int(evals) % int(saves) and warn:
+            logger.warning("--eval_steps=%s is not a multiple of --save_freq=%s: the best checkpoint can only "
+                           "come from steps that have both a save and an eval", evals, saves)
+    return out

@@ -12,6 +12,7 @@ def test_defaults():
     assert a.policy == "act" and a.extra == [] and a.fps == 10
     assert a.pretrained is None and a.steps is None and a.batch_size is None
     assert a.action_space == "joints"
+    assert a.checkpoint == "best" and a.early_stop_patience == 0 and a.early_stop_min_delta == 0.0
 
 
 def test_extra_is_split_and_unquoted():
@@ -54,3 +55,27 @@ def test_save_checkpoint_space_form_refused(capsys):
     with pytest.raises(SystemExit) as e:
         parse_args(BASE + ["--extra='--save_checkpoint false'"])
     assert e.value.code == 2 and "save_checkpoint" in capsys.readouterr().err
+
+
+def test_early_stop_args():
+    a = parse_args(BASE + ["--checkpoint=last", "--early_stop_patience=3", "--early_stop_min_delta=0.01"])
+    assert (a.checkpoint, a.early_stop_patience, a.early_stop_min_delta) == ("last", 3, 0.01)
+
+
+@pytest.mark.parametrize("bad", ["--early_stop_patience=-1", "--checkpoint=middle"])
+def test_bad_early_stop_args_exit_2(bad):
+    with pytest.raises(SystemExit) as e:
+        parse_args(BASE + [bad])
+    assert e.value.code == 2
+
+
+@pytest.mark.parametrize("policy, want", [("act", "best"), ("diffusion", "last"), ("smolvla", "last"),
+                                          ("pi0", "last"), ("pi05", "last"), ("cosmos3", "last"),
+                                          ("cosmos3_edge", "last"), ("some_new_policy", "last")])
+def test_checkpoint_default_depends_on_the_policy(policy, want):
+    assert parse_args(BASE + [f"--policy={policy}"]).checkpoint == want
+
+
+def test_explicit_checkpoint_wins_over_the_policy_default():
+    assert parse_args(BASE + ["--policy=act", "--checkpoint=last"]).checkpoint == "last"
+    assert parse_args(BASE + ["--policy=diffusion", "--checkpoint=best"]).checkpoint == "best"
