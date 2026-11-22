@@ -38,6 +38,24 @@ def test_resolves_shallowest_config(tmp_path):
     assert seen == [("org", "name", "4")]
     assert json.loads((tmp_path / "dl" / "pkg" / "config.json").read_text())["type"] == "smolvla"
     assert path == str(tmp_path / "dl" / "pkg")
+    assert not (tmp_path / "dl" / "package.tar.gz").exists()
+
+
+def test_empty_url(tmp_path):
+    with pytest.raises(SystemExit, match="no download URL"):
+        vp.resolve_pretrained("viam:org/name@4", tmp_path, url_for=lambda *_: "")
+
+
+def test_corrupt_archive(tmp_path):
+    bad = tmp_path / "bad.tar.gz"
+    bad.write_bytes(b"not a gzip")
+    with pytest.raises(SystemExit, match="cannot download or unpack"):
+        vp.resolve_pretrained("viam:org/name@4", tmp_path / "dl", url_for=lambda *_: bad.as_uri())
+
+
+def test_sdk_private_attrs():
+    client = pytest.importorskip("viam.app.viam_client").ViamClient
+    assert {"_channel", "_metadata"} <= set(client.__annotations__)
 
 
 def test_package_without_config(tmp_path):
@@ -53,16 +71,17 @@ def test_needs_job_credentials(monkeypatch):
         vp.package_url("org", "name", "4")
 
 
-def test_main_resolves_before_check_checkpoint(monkeypatch):
+def test_main_resolves_before_check_checkpoint(monkeypatch, tmp_path):
     from model import training
     order = []
+    monkeypatch.setattr(training.tempfile, "mkdtemp", lambda prefix: str(tmp_path / "base"))
     monkeypatch.setattr(training, "resolve_pretrained", lambda v, d: order.append("resolve") or "/tmp/base")
     monkeypatch.setattr(training, "check_checkpoint", lambda a: order.append(("check", a.pretrained)) or 1 / 0)
     monkeypatch.setattr(training.cloud, "check_components", lambda a: None)
     monkeypatch.setattr(training.cloud, "gpu_count_and_diagnostics", lambda: 0)
     monkeypatch.setattr(training.cloud, "choose_vcodec", lambda v: "h264")
     monkeypatch.setattr(training, "versions", lambda: {})
-    argv = ["--binary_data_file=b", "--tabular_data_file=t", "--sequences_file=s", "--model_output_directory=/tmp/o",
+    argv = ["--binary_data_file=b", "--tabular_data_file=t", "--sequences_file=s", f"--model_output_directory={tmp_path / 'o'}",
             "--arm=arm", "--cameras=cam", "--policy=smolvla", "--pretrained=viam:org/name@4"]
     with pytest.raises(ZeroDivisionError):
         training.main(argv)

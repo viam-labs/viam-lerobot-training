@@ -107,6 +107,8 @@ def main(argv: list[str] | None = None) -> None:
     out.mkdir(parents=True, exist_ok=True)
     cloud.check_components(args)  # pre-flight: reads only the Parquet files
     # A registry checkpoint is downloaded first, so the flags and the pre-flight see a local path.
+    # The base-* dir must outlive the run (PEFT merge loads the base from it at package time): no early cleanup.
+    args.pretrained_ref = args.pretrained
     args.pretrained = resolve_pretrained(args.pretrained, Path(tempfile.mkdtemp(prefix="base-")))
     check_checkpoint(args)        # pre-flight: before the slow conversion
     with tempfile.TemporaryDirectory(prefix="lerobot-") as tmp:
@@ -162,7 +164,7 @@ def main(argv: list[str] | None = None) -> None:
         packaged = package(run_dir, work / "dataset", out, step)
     (out / METRICS_FILE).write_text(json.dumps(model_metrics(rows)))
     meta = {
-        "policy": args.policy, "flags": flags, **summarize(rows),
+        "policy": args.policy, "pretrained": args.pretrained_ref, "flags": flags, **summarize(rows),
         "episodes": summary.episodes_written, "frames": summary.frames_written,
         "skipped_sequences": len(summary.skipped), "tasks": sorted(summary.tasks_written),
         "device": "cuda" if gpus else "cpu", "gpus": gpus,

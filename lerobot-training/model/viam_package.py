@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import shutil
 import tarfile
 import urllib.request
 from pathlib import Path
@@ -30,7 +31,7 @@ async def _package_url(org: str, name: str, version: str, key: str, key_id: str)
 
     client = await ViamClient.create_from_dial_options(DialOptions.with_api_key(key, key_id))
     try:
-        stub = PackageServiceStub(client._channel)  # viam-sdk 0.85 has no packages client
+        stub = PackageServiceStub(client._channel)  # private attrs, as of viam-sdk 0.85 (no packages client)
         r = await stub.GetPackage(GetPackageRequest(id=f"{org}/{name}", version=version,
                                                     type=PackageType.PACKAGE_TYPE_ML_MODEL, include_url=True),
                                   metadata=client._metadata)
@@ -63,11 +64,18 @@ def resolve_pretrained(value: str | None, dest: Path, url_for=package_url) -> st
         return value
     org, name, version = parse_ref(value)
     url = url_for(org, name, version)
+    if not url:
+        raise SystemExit(f"package {org}/{name}@{version} returned no download URL")
     dest.mkdir(parents=True, exist_ok=True)
     archive = dest / "package.tar.gz"
-    urllib.request.urlretrieve(url, archive)
-    with tarfile.open(archive) as tf:
-        tf.extractall(dest / "pkg", filter="data")
+    try:  # messages never carry the URL: it can hold a signed token
+        with urllib.request.urlopen(url, timeout=60) as r, open(archive, "wb") as f:
+            shutil.copyfileobj(r, f)
+        with tarfile.open(archive) as tf:
+            tf.extractall(dest / "pkg", filter="data")
+    except (OSError, tarfile.TarError) as exc:
+        raise SystemExit(f"cannot download or unpack {value}: {exc}") from exc
+    archive.unlink()
     path = checkpoint_dir(dest / "pkg")
     logger.info("base checkpoint %s from %s", path, value)
     return str(path)
