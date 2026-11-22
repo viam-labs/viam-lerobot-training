@@ -68,7 +68,8 @@ no eval and is never a `best` candidate.
   timesteps. It is a noisy estimate, its minimum can land very early, and it can rise while rollouts improve. In the
   same sim, diffusion's best eval loss was at step 2k and scored 0 of 30 (incoherent chunks); smolvla's eval loss rose
   from 0.258 at 1k to 0.642 at 11k, so best packaged step 1k, which also scored 0 of 30 (coherent but undertrained
-  chunks).
+  chunks). Trained for a fixed length and packaged at the last step instead, the same policies succeeded: smolvla at
+  20k steps on 20 of 30 (its eval loss had risen to 0.88), diffusion at 100k steps on 16 of 30.
 
 So those policies default to `checkpoint=last`: set `steps` yourself (LeRobot's default is 100k; follow the policy's
 recipe) and the final checkpoint is packaged. Judge by rollouts. To choose a step count, train runs of different
