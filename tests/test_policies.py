@@ -134,3 +134,17 @@ def test_short_runs_cap_the_curated_eval_steps():
     assert flag(f, "--eval_steps") == "5000"
     f = train_flags(args(policy="pi0", steps=2000, extra=["--eval_steps=900"]), dataset_root="/d", output_dir="/o")
     assert flag(f, "--eval_steps") == "900"
+
+
+def test_generative_policy_with_patience_warns_that_eval_loss_is_weak(caplog):
+    train_flags(args(policy="diffusion", checkpoint="last", early_stop_patience=3), dataset_root="/d", output_dir="/o")
+    assert "weak signal" in caplog.text
+    caplog.clear()
+    train_flags(args(policy="act", early_stop_patience=3), dataset_root="/d", output_dir="/o")
+    train_flags(args(policy="diffusion", checkpoint="last"), dataset_root="/d", output_dir="/o")
+    assert "weak signal" not in caplog.text
+
+
+def test_last_with_no_patience_keeps_lerobots_save_cadence_for_generative_policies():
+    f = train_flags(args(policy="smolvla", checkpoint="last"), dataset_root="/d", output_dir="/o")
+    assert flag(f, "--save_freq") is None

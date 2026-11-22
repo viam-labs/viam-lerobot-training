@@ -67,3 +67,15 @@ def test_bad_early_stop_args_exit_2(bad):
     with pytest.raises(SystemExit) as e:
         parse_args(BASE + [bad])
     assert e.value.code == 2
+
+
+@pytest.mark.parametrize("policy, want", [("act", "best"), ("diffusion", "last"), ("smolvla", "last"),
+                                          ("pi0", "last"), ("pi05", "last"), ("cosmos3", "last"),
+                                          ("cosmos3_edge", "last"), ("some_new_policy", "last")])
+def test_checkpoint_default_depends_on_the_policy(policy, want):
+    assert parse_args(BASE + [f"--policy={policy}"]).checkpoint == want
+
+
+def test_explicit_checkpoint_wins_over_the_policy_default():
+    assert parse_args(BASE + ["--policy=act", "--checkpoint=last"]).checkpoint == "last"
+    assert parse_args(BASE + ["--policy=diffusion", "--checkpoint=best"]).checkpoint == "best"

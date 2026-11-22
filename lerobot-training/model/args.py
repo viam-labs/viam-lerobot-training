@@ -43,14 +43,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--pretrained", type=unquote, default=None, help="override the curated base checkpoint")
     p.add_argument("--steps", type=int, default=None)
     p.add_argument("--batch_size", type=int, default=None)
-    p.add_argument("--checkpoint", default="best", choices=["best", "last"],
-                   help="package the lowest-eval-loss checkpoint, or the final one")
+    p.add_argument("--checkpoint", default=None, choices=["best", "last"],
+                   help="package the lowest-eval-loss checkpoint, or the final one; "
+                        "default best for act (L1 eval loss tracks action quality), else last")
     p.add_argument("--early_stop_patience", type=int, default=0,
                    help="stop after this many consecutive evals without improvement; 0 is off")
     p.add_argument("--early_stop_min_delta", type=float, default=0.0,
                    help="an eval improves only if eval_loss < best - min_delta")
     p.add_argument("--extra", type=shell_words, default=[], help="raw lerobot-train flags; applied last")
     a = p.parse_args(argv)
+    if a.checkpoint is None:
+        a.checkpoint = "best" if a.policy == "act" else "last"
     if a.early_stop_patience < 0:
         p.error("--early_stop_patience must be >= 0 (0 turns early stopping off)")
     if " " in a.arm or not a.arm:

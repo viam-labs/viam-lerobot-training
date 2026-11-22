@@ -107,6 +107,9 @@ def train_flags(args, *, dataset_root, output_dir, warn=True) -> list[str]:
         flags["--batch_size"] = str(args.batch_size)
     flags.update(_as_dict(args.extra))
     out = [k if v is None else f"{k}={v}" for k, v in flags.items()]
+    if warn and args.early_stop_patience > 0 and args.policy != "act":
+        logger.warning("early stopping on eval loss is a weak signal for %s: its loss is sampled at random noise "
+                       "levels or timesteps, and its minimum can come very early; judge by rollouts", args.policy)
     if args.checkpoint == "best" or args.early_stop_patience > 0:
         # Eval picks the checkpoint, so save wherever it evaluates (eval runs first, then save).
         evals = _value(out, "--eval_steps")
