@@ -36,6 +36,16 @@ def package(run_dir: Path, dataset_root: Path, out: Path, step: int | None = Non
     return int(src.name)
 
 
+def cast_if_all_fp32(model) -> None:
+    """A policy that ignores config.dtype (ACT) is all fp32 here; one that honours it is already
+    bf16 bar the modules it keeps fp32 on purpose (pi05 vision tower), which a cast would undo."""
+    import torch
+
+    floats = [p for p in model.parameters() if p.is_floating_point()]
+    if all(p.dtype == torch.float32 for p in floats):
+        model.to(torch.bfloat16)
+
+
 def merge_adapter(pretrained: Path, out: Path) -> None:
     """PEFT runs save only the adapter (lerobot common/train_utils.py save_pretrained_model);
     the module loads with policy_cls.from_pretrained, which applies none. Load the base the
@@ -56,14 +66,18 @@ def merge_adapter(pretrained: Path, out: Path) -> None:
     # The fine-tune's config says use_peft=True (set by wrap_with_peft); left on, a loader
     # would look for an adapter that is no longer there.
     merged.config.use_peft = False
-    # A policy that ignores config.dtype (ACT) is all fp32 here; one that honours it is already
-    # bf16 bar the modules it keeps fp32 on purpose (pi05 vision tower), which a cast would undo.
-    floats = [p for p in merged.parameters() if p.is_floating_point()]
-    if all(p.dtype == torch.float32 for p in floats):
-        merged.to(torch.bfloat16)
+    cast_if_all_fp32(merged)
     merged.save_pretrained(out)
-    # Everything else beside the adapter is a processor artifact (policy_*processor*.json, their
-    # stats, and the tokenizer/ dir pi05 and cosmos3 declare): copy it all except what the
-    # adapter or the merged save owns. Same exclusions as the non-PEFT path.
-    skip = shutil.ignore_patterns("adapter_*", "config.json", "model*.safetensors", "train_config.json", "README.md")
+    _copy_artifacts(pretrained, out)
+
+
+def _copy_artifacts(pretrained: Path, out: Path) -> None:
+    """Everything beside the adapter is a processor artifact (policy_*processor*.json, their stats,
+    and the tokenizer/ dir pi05 and cosmos3 declare): copy it all except what the adapter or the
+    merged save owns (same exclusions as the non-PEFT path), at the top level only."""
+    top = shutil.ignore_patterns("adapter_*", "config.json", "model*.safetensors", "train_config.json", "README.md")
+
+    def skip(d, names):  # tokenizer/ may hold its own config.json
+        return top(d, names) if Path(d) == pretrained else []
+
     shutil.copytree(pretrained, out, dirs_exist_ok=True, ignore=skip)

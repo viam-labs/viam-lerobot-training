@@ -76,17 +76,20 @@ def test_cosmos3_entries_follow_lerobot_docs():
         assert f["--accelerator.mixed_precision"] == "bf16"
 
 
-def test_cosmos3_decay_follows_steps_unless_extra_sets_it():
-    for policy in ("cosmos3", "cosmos3_edge"):
-        f = train_flags(args(policy=policy, steps=3000), dataset_root="/d", output_dir="/o")
-        assert flag(f, "--policy.scheduler_decay_steps") == "3000"
-        f = train_flags(args(policy=policy, steps=3000, extra=["--policy.scheduler_decay_steps=2000"]),
-                        dataset_root="/d", output_dir="/o")
-        assert flag(f, "--policy.scheduler_decay_steps") == "2000"
-        assert flag(train_flags(args(policy=policy), dataset_root="/d", output_dir="/o"),
-                    "--policy.scheduler_decay_steps") is None
-    assert flag(train_flags(args(policy="pi05", steps=3000), dataset_root="/d", output_dir="/o"),
-                "--policy.scheduler_decay_steps") is None
+@pytest.mark.parametrize("policy", ["cosmos3", "cosmos3_edge"])
+def test_cosmos3_steps_decay_and_warmup_follow_effective_steps(policy):
+    def run(**kw):
+        return train_flags(args(policy=policy, **kw), dataset_root="/d", output_dir="/o")
+
+    for f, steps in ((run(steps=3000), "3000"), (run(extra=["--steps=4000"]), "4000"), (run(), "16000")):
+        assert flag(f, "--steps") == flag(f, "--policy.scheduler_decay_steps") == steps
+    assert flag(run(steps=3000), "--policy.scheduler_warmup_steps") == "300"
+    assert flag(run(steps=100000), "--policy.scheduler_warmup_steps") == "500"
+    assert flag(run(), "--policy.scheduler_warmup_steps") == "500"
+    f = run(steps=3000, extra=["--policy.scheduler_decay_steps=2000", "--policy.scheduler_warmup_steps=7"])
+    assert flag(f, "--policy.scheduler_decay_steps") == "2000" and flag(f, "--policy.scheduler_warmup_steps") == "7"
+    f = train_flags(args(policy="pi05", steps=3000), dataset_root="/d", output_dir="/o")
+    assert flag(f, "--policy.scheduler_decay_steps") is None
 
 
 def test_nano_warns_about_gpu_memory_edge_does_not(caplog):

@@ -3,7 +3,7 @@ import json
 import pytest
 import torch
 
-from model.package import package
+from model.package import cast_if_all_fp32, package
 
 
 def make_run(tmp_path, *, peft=False):
@@ -125,3 +125,23 @@ def test_peft_run_is_merged_into_a_loadable_plain_checkpoint(tmp_path):
     base = get_policy_class("act").from_pretrained(run1 / "checkpoints/last/pretrained_model")
     k = next(n for n, _ in got.named_parameters() if "linear1.weight" in n)
     assert not torch.equal(dict(base.named_parameters())[k], dict(got.named_parameters())[k])
+
+
+def test_blanket_bf16_cast_is_skipped_when_the_policy_keeps_a_module_fp32():
+    m = torch.nn.ModuleDict({"vision": torch.nn.Linear(2, 2), "text": torch.nn.Linear(2, 2).to(torch.bfloat16)})
+    cast_if_all_fp32(m)
+    assert m["vision"].weight.dtype == torch.float32 and m["text"].weight.dtype == torch.bfloat16
+    plain = torch.nn.Linear(2, 2)
+    cast_if_all_fp32(plain)
+    assert plain.weight.dtype == torch.bfloat16
+
+
+def test_package_filter_only_applies_at_the_top_level(tmp_path):
+    from model.package import _copy_artifacts
+    pm, out = tmp_path / "pm", tmp_path / "out"
+    (pm / "tokenizer").mkdir(parents=True)
+    for f in ("config.json", "adapter_config.json", "policy_preprocessor.json", "tokenizer/config.json"):
+        (pm / f).write_text("x")
+    _copy_artifacts(pm, out)
+    assert (out / "tokenizer" / "config.json").is_file() and (out / "policy_preprocessor.json").is_file()
+    assert not (out / "config.json").exists() and not (out / "adapter_config.json").exists()
