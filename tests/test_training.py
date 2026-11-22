@@ -168,7 +168,8 @@ def test_end_to_end_act(tmp_path):
 
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("policy, env", [("smolvla", "LEROBOT_TEST_SMOLVLA"), ("cosmos3", "LEROBOT_TEST_COSMOS3")])
+@pytest.mark.parametrize("policy, env", [("smolvla", "LEROBOT_TEST_SMOLVLA"), ("cosmos3_edge", "LEROBOT_TEST_COSMOS3"),
+                                         ("pi05", "LEROBOT_TEST_PI05")])
 def test_vla_smoke_on_gpu(tmp_path, policy, env):
     if not os.environ.get(env):
         pytest.skip(f"set {env}=1 (needs a CUDA GPU and a large checkpoint download)")
@@ -179,4 +180,7 @@ def test_vla_smoke_on_gpu(tmp_path, policy, env):
                    f"--policy={policy}", "--steps=2", "--batch_size=1", "--image_size=224",
                    "--extra='--policy.device=cuda --eval_steps=2 --log_freq=1 --save_freq=2 --num_workers=0'"])
     assert (out / "model.safetensors").is_file()
+    if policy in ("pi05", "cosmos3_edge"):  # LoRA: the merged package keeps the tokenizer and is bf16
+        assert (out / "tokenizer").is_dir() and not (out / "adapter_config.json").exists()
+        assert json.loads((out / "config.json").read_text())["dtype"] == "bfloat16"
     assert math.isfinite(json.loads((out / "train_metadata.json").read_text())["final_loss"])
