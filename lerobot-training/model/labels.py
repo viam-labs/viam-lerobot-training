@@ -68,3 +68,20 @@ def deltas(f: pd.DataFrame, chunk: int) -> pd.DataFrame:
 
 def epsilon(f: pd.DataFrame) -> float:
     return float(np.percentile(f.loc[f.policy, "delta"], 60))
+
+
+def write_rabc(f: pd.DataFrame, out_dir, chunk: int, eps: float):
+    """LeRobot RA-BC progress parquet; demo/correction frames ramp frame_index/chunk so their chunks weigh 1."""
+    f = f.copy()
+    fi = f.groupby("episode_index").cumcount()
+    f.loc[~f.policy, "p"] = (fi[~f.policy] / chunk).astype(float)
+    ramp = f[~f.policy]
+    last = ramp.groupby("episode_index")["index"].transform("max")
+    ramp_delta = (np.minimum(ramp["index"] + chunk, last) - ramp["index"]) / chunk
+    stats = {"ramp_frames_below_full_weight": float((ramp_delta <= eps).mean()), "epsilon": eps,
+             "policy_positive_share": float((f.loc[f.policy, "delta"] > eps).mean())}
+    path = out_dir / "rabc_progress.parquet"
+    f[["index", "episode_index"]].assign(progress_sparse=f["p"].astype(float)).to_parquet(path, index=False)
+    flags = ["--sample_weighting.type=rabc", f"--sample_weighting.progress_path={path}",
+             f"--sample_weighting.kappa={eps}"]
+    return path, flags, stats

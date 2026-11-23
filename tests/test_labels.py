@@ -58,3 +58,16 @@ def test_delta_clamps_to_episode_end():
 def test_epsilon_is_the_60th_percentile_of_policy_deltas():
     f = pd.DataFrame({"policy": [True] * 10 + [False] * 3, "delta": list(np.arange(10) / 10) + [5, 5, 5]})
     assert labels.epsilon(f) == pytest.approx(np.percentile(np.arange(10) / 10, 60))
+
+
+def test_rabc_progress_file(tmp_path):
+    f = labels.deltas(labels.progress(labels.frame_table(EF), LAB), chunk=2)
+    path, flags, stats = labels.write_rabc(f, tmp_path, chunk=2, eps=0.1)
+    df = pd.read_parquet(path)
+    assert df.columns.tolist() == ["index", "episode_index", "progress_sparse"] and len(df) == 12
+    assert df.progress_sparse[:4].tolist() == [0, 0.5, 1.0, 1.5]  # the demo ramp: frame_index / chunk
+    assert df.progress_sparse[4:9].round(3).tolist() == [0.2, 0.3, 0.4, 0.0, 0.0]
+    assert flags == ["--sample_weighting.type=rabc", f"--sample_weighting.progress_path={path}",
+                     "--sample_weighting.kappa=0.1"]
+    # the share of ramped (demo + correction) frames whose chunk delta is <= kappa: only the last frame of each
+    assert stats["ramp_frames_below_full_weight"] == pytest.approx(2 / 7)
