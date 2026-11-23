@@ -115,5 +115,16 @@ def test_recap_dropout_rate(tmp_path):
 def test_apply_rabc(tmp_path):
     (tmp_path / "pkg").mkdir()
     LAB.to_parquet(tmp_path / "pkg/labels.parquet")
+    _tiny_dataset(tmp_path)
     flags, stats = labels.apply("rabc", tmp_path / "pkg", EF, dataset_root=tmp_path, out_dir=tmp_path, chunk=2)
     assert flags[0] == "--sample_weighting.type=rabc" and "epsilon" in stats
+
+
+def test_apply_rejects_mismatched_frame_table(tmp_path):
+    (tmp_path / "pkg").mkdir()
+    LAB.to_parquet(tmp_path / "pkg/labels.parquet")
+    _tiny_dataset(tmp_path)  # episodes 4/5/3
+    other = [EF[0], (EF[1][0], EF[1][1], EF[1][2][:4]), (EF[2][0], EF[2][1], EF[2][2] + [20.3])]  # 4/4/4
+    for mode in ("rabc", "recap"):
+        with pytest.raises(SystemExit, match="doesn't match"):
+            labels.apply(mode, tmp_path / "pkg", other, dataset_root=tmp_path, out_dir=tmp_path, chunk=2)

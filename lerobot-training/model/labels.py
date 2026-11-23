@@ -70,6 +70,13 @@ def epsilon(f: pd.DataFrame) -> float:
     return float(np.percentile(f.loc[f.policy, "delta"], 60))
 
 
+def _check_episodes(f: pd.DataFrame, d: pd.DataFrame) -> None:
+    """The frame table must describe the written dataset: same episode_index at each frame index."""
+    want = f.set_index("index")["episode_index"]
+    if not d["index"].isin(want.index).all() or (want.loc[d["index"]].to_numpy() != d["episode_index"].to_numpy()).any():
+        raise SystemExit("the frame table doesn't match the written dataset (episode_index differs)")
+
+
 def write_rabc(f: pd.DataFrame, out_dir, chunk: int, eps: float):
     """LeRobot RA-BC progress parquet; demo/correction frames ramp frame_index/chunk so their chunks weigh 1."""
     f = f.copy()
@@ -102,6 +109,7 @@ def write_recap(f: pd.DataFrame, root, eps: float, dropout: float = 0.3, seed: i
     by_index = pd.Series(new_ti, index=f["index"].to_numpy())
     for path in sorted(glob.glob(str(root / "data/*/*.parquet"))):
         d = pd.read_parquet(path)
+        _check_episodes(f, d)
         d["task_index"] = by_index.loc[d["index"]].to_numpy()
         d.to_parquet(path, index=False)
     names = np.array([base, pos, neg])
@@ -123,6 +131,11 @@ def apply(mode, pkg_dir, episode_frames, dataset_root, out_dir, chunk: int):
     lab = pd.read_parquet(next(pkg_dir.rglob("labels.parquet")))
     f = deltas(progress(frame_table(episode_frames), lab), chunk)
     eps = epsilon(f)
+    data = [pd.read_parquet(x, columns=["index", "episode_index"]) for x in sorted(glob.glob(str(dataset_root / "data/*/*.parquet")))]
+    d = pd.concat(data)
+    if len(d) != len(f):
+        raise SystemExit(f"the frame table doesn't match the written dataset ({len(f)} frames vs {len(d)})")
+    _check_episodes(f, d)
     if mode == "rabc":
         _, flags, stats = write_rabc(f, out_dir, chunk, eps)
     else:
