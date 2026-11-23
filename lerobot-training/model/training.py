@@ -123,8 +123,18 @@ def main(argv: list[str] | None = None) -> None:
                 raise
             raise SystemExit(f"{exc}\nIf every sequence reports 'no frames from camera', check that "
                              "binary_data/ sits next to the Parquet files.") from exc
+        label_flags, label_stats = [], None
+        if args.labels:
+            from model import labels
+            from model.viam_package import download_package
+            rendered = dict(f.partition("=")[::2] for f in train_flags(args, dataset_root="-", output_dir="-", warn=False))
+            if "--policy.chunk_size" not in rendered:
+                raise SystemExit("--labels needs a policy with --policy.chunk_size (RA-BC's delta horizon)")
+            label_flags, label_stats = labels.apply(
+                args.label_mode, download_package(args.labels, work / "labels"), summary.episode_frames,
+                dataset_root=work / "dataset", out_dir=work, chunk=int(rendered["--policy.chunk_size"]))
         run_dir = work / "run"  # must not exist: lerobot-train refuses an existing output_dir
-        flags = train_flags(args, dataset_root=work / "dataset", output_dir=run_dir) + cloud.shm_workers()
+        flags = train_flags(args, dataset_root=work / "dataset", output_dir=run_dir) + label_flags + cloud.shm_workers()
         metrics_path = work / "metrics.jsonl"
         # The child runs `-m model.launch`; make `model` importable even when run from a checkout.
         # Skipped when installed (production): a site-packages copy must not be shadowed.
@@ -173,6 +183,7 @@ def main(argv: list[str] | None = None) -> None:
         "checkpoint": which, "checkpoint_note": note, "packaged_step": packaged, "best_eval_step": es.best_step,
         "stopped_early": stop_step is not None, "stop_step": stop_step,
         "early_stop_patience": args.early_stop_patience,
+        "labels": label_stats,
         "wall_time_s": round(time.monotonic() - start), "versions": pkg_versions,
     }
     (out / "train_metadata.json").write_text(json.dumps(meta, indent=2) + "\n")

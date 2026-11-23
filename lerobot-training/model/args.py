@@ -55,6 +55,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="Gaussian noise on observation.state, as a fraction of each dimension's std")
     p.add_argument("--state_dropout", type=float, default=0.0,
                    help="probability a sample's observation.state is replaced by the dataset mean")
+    p.add_argument("--labels", type=unquote, default=None,
+                   help="viam:<org>/<name>@<version> package holding labels.parquet (cook-off critic values)")
+    p.add_argument("--label_mode", choices=["rabc", "recap"], default=None,
+                   help="rabc: RA-BC sample weights from the labels; recap: Advantage: positive/negative task labels")
     p.add_argument("--extra", type=shell_words, default=[], help="raw lerobot-train flags; applied last")
     a = p.parse_args(argv)
     if a.checkpoint is None:
@@ -75,4 +79,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         p.error("--action_space ee uses the follower's next pose: leave --action_source as next_state")
     if any(f == "--save_checkpoint" or f.startswith("--save_checkpoint=") for f in a.extra):
         p.error("--extra may not set --save_checkpoint: packaging needs the final checkpoint")
+    if (a.labels is None) != (a.label_mode is None):
+        p.error("--labels and --label_mode go together")
     return a

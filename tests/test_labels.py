@@ -110,3 +110,10 @@ def test_recap_dropout_rate(tmp_path):
     stats = labels.write_recap(big, tmp_path, eps=0.1, dropout=0.3, seed=1)
     ti = pd.read_parquet(tmp_path / "data/chunk-000/file-000.parquet")["task_index"]
     assert set(ti) <= {0, 1} and stats["dropped_share"] == pytest.approx((ti == 0).mean())
+
+
+def test_apply_rabc(tmp_path):
+    (tmp_path / "pkg").mkdir()
+    LAB.to_parquet(tmp_path / "pkg/labels.parquet")
+    flags, stats = labels.apply("rabc", tmp_path / "pkg", EF, dataset_root=tmp_path, out_dir=tmp_path, chunk=2)
+    assert flags[0] == "--sample_weighting.type=rabc" and "epsilon" in stats

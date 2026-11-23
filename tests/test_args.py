@@ -79,3 +79,14 @@ def test_checkpoint_default_depends_on_the_policy(policy, want):
 def test_explicit_checkpoint_wins_over_the_policy_default():
     assert parse_args(BASE + ["--policy=act", "--checkpoint=last"]).checkpoint == "last"
     assert parse_args(BASE + ["--policy=diffusion", "--checkpoint=best"]).checkpoint == "best"
+
+
+def test_label_args():
+    a = parse_args(BASE + ["--labels", "viam:o/l@1", "--label_mode", "rabc"])
+    assert a.labels == "viam:o/l@1" and a.label_mode == "rabc"
+    assert parse_args(BASE).labels is None and parse_args(BASE).label_mode is None
+
+
+def test_label_mode_needs_labels():
+    with pytest.raises(SystemExit):
+        parse_args(BASE + ["--label_mode", "recap"])

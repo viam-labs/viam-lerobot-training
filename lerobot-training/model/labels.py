@@ -116,3 +116,17 @@ def write_recap(f: pd.DataFrame, root, eps: float, dropout: float = 0.3, seed: i
     (root / "meta/info.json").write_text(json.dumps(info, indent=4))
     return {"epsilon": eps, "policy_positive_share": float(positive[f["policy"]].mean()) if f["policy"].any() else 0.0,
             "dropped_share": float(drop.mean())}
+
+
+def apply(mode, pkg_dir, episode_frames, dataset_root, out_dir, chunk: int):
+    """Join the labels to the written frames and apply the mode. Returns (extra lerobot-train flags, stats)."""
+    lab = pd.read_parquet(next(pkg_dir.rglob("labels.parquet")))
+    f = deltas(progress(frame_table(episode_frames), lab), chunk)
+    eps = epsilon(f)
+    if mode == "rabc":
+        _, flags, stats = write_rabc(f, out_dir, chunk, eps)
+    else:
+        flags, stats = [], write_recap(f, dataset_root, eps)
+        stats["task_changed_share"] = 1.0 - stats["dropped_share"]  # frames whose task string is no longer the plain one
+    logger.info("labels %s: %s", mode, json.dumps(stats))
+    return flags, stats
