@@ -67,6 +67,10 @@ CURATED: dict[str, dict[str, str]] = {
         "--policy.scheduler_decay_lr": "2.5e-5",
         "--policy.chunk_size": "20",
         "--policy.n_action_steps": "20",
+        # The config defaults to float32 with checkpointing off: a LoRA run then OOMs a 40 GB A100 even at
+        # batch 16 per device. LeRobot's own pi05 recipe sets both (pi05.mdx).
+        "--policy.dtype": "bfloat16",
+        "--policy.gradient_checkpointing": "true",
     },
     # Nano is 16.5B params: 80 GB GPUs (LoRA at batch 4 needs 64 GB). train_flags warns.
     "cosmos3": {"--policy.type": "cosmos3_nano", "--policy.pretrained_path": "lerobot/Cosmos3-Nano", **_COSMOS3},
