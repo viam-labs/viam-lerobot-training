@@ -24,6 +24,11 @@ def test_parse_ref():
             vp.parse_ref(bad)
 
 
+def test_parse_ref_requires_prefix():
+    with pytest.raises(SystemExit, match="viam:"):
+        vp.parse_ref("org-1/name@4")
+
+
 def test_non_viam_values_pass_through(tmp_path):
     assert vp.resolve_pretrained(None, tmp_path) is None
     assert vp.resolve_pretrained("lerobot/smolvla_base", tmp_path) == "lerobot/smolvla_base"

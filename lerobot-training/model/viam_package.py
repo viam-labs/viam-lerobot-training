@@ -1,4 +1,4 @@
-"""--pretrained viam:<org_id>/<model_name>@<version>: a Viam registry ML model package as the base checkpoint.
+"""viam:<org_id>/<model_name>@<version>: a Viam registry ML model package, used by --pretrained (base checkpoint) and --labels.
 
 Viam training jobs set API_KEY / API_KEY_ID: an org-scoped key with the submitter's permissions."""
 
@@ -17,6 +17,8 @@ PREFIX = "viam:"
 
 
 def parse_ref(value: str) -> tuple[str, str, str]:
+    if not value.startswith(PREFIX):
+        raise SystemExit(f"{value!r}: expected viam:<org_id>/<model_name>@<version>")
     org, slash, rest = value[len(PREFIX):].partition("/")
     name, at, version = rest.partition("@")
     if not (org and slash and name and at and version):
