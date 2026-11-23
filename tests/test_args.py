@@ -90,3 +90,13 @@ def test_label_args():
 def test_label_mode_needs_labels():
     with pytest.raises(SystemExit):
         parse_args(BASE + ["--label_mode", "recap"])
+
+
+def test_labels_needs_label_mode():
+    with pytest.raises(SystemExit):
+        parse_args(BASE + ["--labels", "viam:o/l@1"])
+
+
+def test_labels_reject_sample_weighting_extra():
+    with pytest.raises(SystemExit):
+        parse_args(BASE + ["--labels=viam:o/l@1", "--label_mode=rabc", "--extra='--sample_weighting.type=rabc'"])

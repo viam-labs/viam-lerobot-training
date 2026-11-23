@@ -67,6 +67,8 @@ def deltas(f: pd.DataFrame, chunk: int) -> pd.DataFrame:
 
 
 def epsilon(f: pd.DataFrame) -> float:
+    if not f.policy.any():
+        raise SystemExit("no policy frames to label")
     return float(np.percentile(f.loc[f.policy, "delta"], 60))
 
 
@@ -128,7 +130,10 @@ def write_recap(f: pd.DataFrame, root, eps: float, dropout: float = 0.3, seed: i
 
 def apply(mode, pkg_dir, episode_frames, dataset_root, out_dir, chunk: int):
     """Join the labels to the written frames and apply the mode. Returns (extra lerobot-train flags, stats)."""
-    lab = pd.read_parquet(next(pkg_dir.rglob("labels.parquet")))
+    found = next(pkg_dir.rglob("labels.parquet"), None)
+    if found is None:
+        raise SystemExit("labels package has no labels.parquet")
+    lab = pd.read_parquet(found)
     f = deltas(progress(frame_table(episode_frames), lab), chunk)
     eps = epsilon(f)
     data = [pd.read_parquet(x, columns=["index", "episode_index"]) for x in sorted(glob.glob(str(dataset_root / "data/*/*.parquet")))]

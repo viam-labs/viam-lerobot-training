@@ -128,3 +128,14 @@ def test_apply_rejects_mismatched_frame_table(tmp_path):
     for mode in ("rabc", "recap"):
         with pytest.raises(SystemExit, match="doesn't match"):
             labels.apply(mode, tmp_path / "pkg", other, dataset_root=tmp_path, out_dir=tmp_path, chunk=2)
+
+
+def test_apply_without_labels_parquet(tmp_path):
+    (tmp_path / "pkg").mkdir()
+    with pytest.raises(SystemExit, match="no labels.parquet"):
+        labels.apply("rabc", tmp_path / "pkg", EF, dataset_root=tmp_path, out_dir=tmp_path, chunk=2)
+
+
+def test_epsilon_needs_policy_frames():
+    with pytest.raises(SystemExit, match="no policy frames"):
+        labels.epsilon(labels.frame_table(EF[:1]))

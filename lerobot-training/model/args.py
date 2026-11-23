@@ -79,6 +79,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         p.error("--action_space ee uses the follower's next pose: leave --action_source as next_state")
     if any(f == "--save_checkpoint" or f.startswith("--save_checkpoint=") for f in a.extra):
         p.error("--extra may not set --save_checkpoint: packaging needs the final checkpoint")
+    if a.labels and any(f.split("=")[0].startswith("--sample_weighting") for f in a.extra):
+        p.error("--extra may not set --sample_weighting when --labels is set: the labels add those flags")
     if (a.labels is None) != (a.label_mode is None):
         p.error("--labels and --label_mode go together")
     return a

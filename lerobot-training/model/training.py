@@ -111,6 +111,13 @@ def main(argv: list[str] | None = None) -> None:
     args.pretrained_ref = args.pretrained
     args.pretrained = resolve_pretrained(args.pretrained, Path(tempfile.mkdtemp(prefix="base-")))
     check_checkpoint(args)        # pre-flight: before the slow conversion
+    if args.labels:               # pre-flight too: a bad chunk size or package ref fails fast (dir outlives the run like base-*)
+        from model.viam_package import download_package
+        rendered = dict(f.partition("=")[::2] for f in train_flags(args, dataset_root="-", output_dir="-", warn=False))
+        if "--policy.chunk_size" not in rendered:
+            raise SystemExit("--labels needs a policy with --policy.chunk_size (RA-BC's delta horizon)")
+        label_chunk = int(rendered["--policy.chunk_size"])
+        label_pkg = download_package(args.labels, Path(tempfile.mkdtemp(prefix="labels-")))
     with tempfile.TemporaryDirectory(prefix="lerobot-") as tmp:
         work = Path(tmp)
         export_dir = cloud.resolve_export_dir(args, work)
@@ -126,13 +133,9 @@ def main(argv: list[str] | None = None) -> None:
         label_flags, label_stats = [], None
         if args.labels:
             from model import labels
-            from model.viam_package import download_package
-            rendered = dict(f.partition("=")[::2] for f in train_flags(args, dataset_root="-", output_dir="-", warn=False))
-            if "--policy.chunk_size" not in rendered:
-                raise SystemExit("--labels needs a policy with --policy.chunk_size (RA-BC's delta horizon)")
             label_flags, label_stats = labels.apply(
-                args.label_mode, download_package(args.labels, work / "labels"), summary.episode_frames,
-                dataset_root=work / "dataset", out_dir=work, chunk=int(rendered["--policy.chunk_size"]))
+                args.label_mode, label_pkg, summary.episode_frames,
+                dataset_root=work / "dataset", out_dir=work, chunk=label_chunk)
         run_dir = work / "run"  # must not exist: lerobot-train refuses an existing output_dir
         flags = train_flags(args, dataset_root=work / "dataset", output_dir=run_dir) + label_flags + cloud.shm_workers()
         metrics_path = work / "metrics.jsonl"
