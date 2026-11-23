@@ -135,7 +135,9 @@ def main(argv: list[str] | None = None) -> None:
         es = EarlyStop(args.early_stop_patience, args.early_stop_min_delta)
         # A new session makes the child (accelerate and its workers) a process group we can signal.
         proc = subprocess.Popen(launch_cmd(gpus) + flags, start_new_session=True,
-                                env={**os.environ, "VIAM_METRICS_PATH": str(metrics_path), "PYTHONPATH": pythonpath})
+                                env={**os.environ, "VIAM_METRICS_PATH": str(metrics_path), "PYTHONPATH": pythonpath,
+                                     "VIAM_STATE_NOISE_STD": str(args.state_noise_std),
+                                     "VIAM_STATE_DROPOUT": str(args.state_dropout)})
         try:
             stop_step, saved_best = watch(proc, metrics_path, run_dir / "checkpoints", es,
                                          prune_old=args.checkpoint == "best" or args.early_stop_patience > 0)
