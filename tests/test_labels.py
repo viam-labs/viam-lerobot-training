@@ -67,7 +67,46 @@ def test_rabc_progress_file(tmp_path):
     assert df.columns.tolist() == ["index", "episode_index", "progress_sparse"] and len(df) == 12
     assert df.progress_sparse[:4].tolist() == [0, 0.5, 1.0, 1.5]  # the demo ramp: frame_index / chunk
     assert df.progress_sparse[4:9].round(3).tolist() == [0.2, 0.3, 0.4, 0.0, 0.0]
+    assert path.is_absolute()
     assert flags == ["--sample_weighting.type=rabc", f"--sample_weighting.progress_path={path}",
                      "--sample_weighting.kappa=0.1"]
     # the share of ramped (demo + correction) frames whose chunk delta is <= kappa: only the last frame of each
     assert stats["ramp_frames_below_full_weight"] == pytest.approx(2 / 7)
+
+
+import json
+
+
+def _tiny_dataset(root, n=12):
+    (root / "meta/episodes/chunk-000").mkdir(parents=True)
+    (root / "data/chunk-000").mkdir(parents=True)
+    pd.DataFrame({"task_index": [0]}, index=pd.Index(["Pick it"], name="task")).to_parquet(root / "meta/tasks.parquet")
+    pd.DataFrame({"index": range(n), "episode_index": [0] * 4 + [1] * 5 + [2] * 3, "task_index": [0] * n}).to_parquet(
+        root / "data/chunk-000/file-000.parquet")
+    pd.DataFrame({"episode_index": [0, 1, 2], "tasks": [["Pick it"]] * 3, "length": [4, 5, 3]}).to_parquet(
+        root / "meta/episodes/chunk-000/file-000.parquet")
+    (root / "meta/info.json").write_text(json.dumps({"total_tasks": 1, "total_frames": n}))
+
+
+def test_recap_rewrite(tmp_path):
+    _tiny_dataset(tmp_path)
+    f = labels.deltas(labels.progress(labels.frame_table(EF), LAB), chunk=2)
+    stats = labels.write_recap(f, tmp_path, eps=0.1, dropout=0.0, seed=0)
+    tasks = pd.read_parquet(tmp_path / "meta/tasks.parquet")
+    assert tasks["task_index"].to_dict() == {"Pick it": 0, "Pick it Advantage: positive": 1,
+                                             "Pick it Advantage: negative": 2}
+    ti = pd.read_parquet(tmp_path / "data/chunk-000/file-000.parquet")["task_index"].tolist()
+    assert ti == [1] * 4 + [1, 2, 2, 2, 2] + [1] * 3  # demo, policy (delta 0.2 > 0.1, then <= 0.1), correction
+    eps_ = pd.read_parquet(tmp_path / "meta/episodes/chunk-000/file-000.parquet")
+    assert sorted(eps_.tasks[1]) == ["Pick it Advantage: negative", "Pick it Advantage: positive"]
+    assert json.loads((tmp_path / "meta/info.json").read_text())["total_tasks"] == 3
+    assert stats["policy_positive_share"] == pytest.approx(0.2)
+
+
+def test_recap_dropout_rate(tmp_path):
+    _tiny_dataset(tmp_path, n=12)
+    big = labels.frame_table([("a", (), [0., 1, 2, 3]), ("b", (), [4., 5, 6, 7, 8]), ("c", (), [9., 10, 11])])  # demo frames, 4/5/3 like _tiny_dataset
+    big["delta"] = np.nan
+    stats = labels.write_recap(big, tmp_path, eps=0.1, dropout=0.3, seed=1)
+    ti = pd.read_parquet(tmp_path / "data/chunk-000/file-000.parquet")["task_index"]
+    assert set(ti) <= {0, 1} and stats["dropped_share"] == pytest.approx((ti == 0).mean())

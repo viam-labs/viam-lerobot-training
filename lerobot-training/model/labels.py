@@ -80,8 +80,39 @@ def write_rabc(f: pd.DataFrame, out_dir, chunk: int, eps: float):
     ramp_delta = (np.minimum(ramp["index"] + chunk, last) - ramp["index"]) / chunk
     stats = {"ramp_frames_below_full_weight": float((ramp_delta <= eps).mean()), "epsilon": eps,
              "policy_positive_share": float((f.loc[f.policy, "delta"] > eps).mean())}
-    path = out_dir / "rabc_progress.parquet"
+    path = out_dir.resolve() / "rabc_progress.parquet"  # absolute: LeRobot uses it relative to the trainer cwd
     f[["index", "episode_index"]].assign(progress_sparse=f["p"].astype(float)).to_parquet(path, index=False)
     flags = ["--sample_weighting.type=rabc", f"--sample_weighting.progress_path={path}",
              f"--sample_weighting.kappa={eps}"]
     return path, flags, stats
+
+
+def write_recap(f: pd.DataFrame, root, eps: float, dropout: float = 0.3, seed: int = 0) -> dict:
+    """Rewrite each frame's task to '<task> Advantage: positive|negative' in place; dropout keeps the plain task.
+    Demo and correction frames are positive. The dropout is drawn once per frame here (the paper draws per sample)."""
+    tasks = pd.read_parquet(root / "meta/tasks.parquet")
+    if len(tasks) != 1:
+        raise SystemExit(f"recap labels need a single-task dataset, found {len(tasks)} tasks")
+    base = tasks.index[0]
+    pos, neg = f"{base} Advantage: positive", f"{base} Advantage: negative"
+    tasks = pd.concat([tasks, pd.DataFrame({"task_index": [1, 2]}, index=pd.Index([pos, neg], name=tasks.index.name))])
+    positive = ~f["policy"] | (f["delta"] > eps)
+    drop = np.random.default_rng(seed).random(len(f)) < dropout
+    new_ti = np.where(drop, 0, np.where(positive, 1, 2))
+    by_index = pd.Series(new_ti, index=f["index"].to_numpy())
+    for path in sorted(glob.glob(str(root / "data/*/*.parquet"))):
+        d = pd.read_parquet(path)
+        d["task_index"] = by_index.loc[d["index"]].to_numpy()
+        d.to_parquet(path, index=False)
+    names = np.array([base, pos, neg])
+    ep_tasks = pd.Series(new_ti).groupby(f["episode_index"].to_numpy()).agg(lambda s: sorted(set(names[s.to_numpy()])))
+    for path in sorted(glob.glob(str(root / "meta/episodes/*/*.parquet"))):
+        e = pd.read_parquet(path)
+        e["tasks"] = [ep_tasks[i] for i in e["episode_index"]]
+        e.to_parquet(path, index=False)
+    tasks.to_parquet(root / "meta/tasks.parquet")
+    info = json.loads((root / "meta/info.json").read_text())
+    info["total_tasks"] = 3
+    (root / "meta/info.json").write_text(json.dumps(info, indent=4))
+    return {"epsilon": eps, "policy_positive_share": float(positive[f["policy"]].mean()) if f["policy"].any() else 0.0,
+            "dropped_share": float(drop.mean())}
