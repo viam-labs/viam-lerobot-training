@@ -7,6 +7,9 @@ import shlex
 from pathlib import Path
 
 
+RABC_POLICIES = ("pi0", "pi05")
+
+
 def unquote(value: str) -> str:
     """Viam passes `--args=cameras="'a b'"` values through with the shell quotes still on."""
     value = value.strip()
@@ -81,6 +84,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         p.error("--extra may not set --save_checkpoint: packaging needs the final checkpoint")
     if a.labels and any(f.split("=")[0].startswith("--sample_weighting") for f in a.extra):
         p.error("--extra may not set --sample_weighting when --labels is set: the labels add those flags")
+    if a.label_mode == "rabc" and a.policy not in RABC_POLICIES:  # RA-BC calls policy.forward(batch, reduction="none")
+        p.error(f"--label_mode rabc needs a policy whose forward takes `reduction` (LeRobot 0.6.2): "
+                f"{', '.join(RABC_POLICIES)}; got {a.policy}")
     if (a.labels is None) != (a.label_mode is None):
         p.error("--labels and --label_mode go together")
     return a

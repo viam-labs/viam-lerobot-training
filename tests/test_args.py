@@ -82,7 +82,7 @@ def test_explicit_checkpoint_wins_over_the_policy_default():
 
 
 def test_label_args():
-    a = parse_args(BASE + ["--labels", "viam:o/l@1", "--label_mode", "rabc"])
+    a = parse_args(BASE + ["--labels", "viam:o/l@1", "--label_mode", "rabc", "--policy=pi05"])
     assert a.labels == "viam:o/l@1" and a.label_mode == "rabc"
     assert parse_args(BASE).labels is None and parse_args(BASE).label_mode is None
 
@@ -100,3 +100,11 @@ def test_labels_needs_label_mode():
 def test_labels_reject_sample_weighting_extra():
     with pytest.raises(SystemExit):
         parse_args(BASE + ["--labels=viam:o/l@1", "--label_mode=rabc", "--extra='--sample_weighting.type=rabc'"])
+
+
+def test_rabc_needs_reduction_policy():
+    base = BASE + ["--labels=viam:o/l@1"]
+    with pytest.raises(SystemExit):
+        parse_args(base + ["--label_mode=rabc", "--policy=act"])
+    assert parse_args(base + ["--label_mode=rabc", "--policy=pi05"]).policy == "pi05"
+    assert parse_args(base + ["--label_mode=recap", "--policy=act"]).label_mode == "recap"
