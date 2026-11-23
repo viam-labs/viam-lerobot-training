@@ -25,6 +25,14 @@ def frame_table(episode_frames) -> pd.DataFrame:
 
 def progress(f: pd.DataFrame, lab: pd.DataFrame) -> pd.DataFrame:
     """Adds p to policy frames: interpolated value; after t_stop and on the last frame, the outcome."""
+    for col in ("sequence_id", "time_s", "value", "t_stop", "outcome"):
+        if lab[col].isna().any():
+            raise SystemExit(f"labels: column {col!r} has NaN values")
+    if not lab["outcome"].isin([0, 1]).all():
+        raise SystemExit("labels: outcome must be 0 or 1")
+    for col in ("t_stop", "outcome"):
+        if (lab.groupby("sequence_id")[col].nunique() > 1).any():
+            raise SystemExit(f"labels: {col!r} differs between rows of one sequence")
     f = f.copy()
     f["p"] = np.nan
     missing = sorted(set(f.loc[f.policy, "sequence_id"]) - set(lab["sequence_id"]))

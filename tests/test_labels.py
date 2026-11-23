@@ -29,6 +29,16 @@ def test_unlabelled_policy_segment_fails():
         labels.progress(labels.frame_table(EF), LAB.iloc[0:0])
 
 
+def test_nan_label_fails():
+    with pytest.raises(SystemExit, match="value"):
+        labels.progress(labels.frame_table(EF), LAB.assign(value=[0.2, np.nan, 0.9]))
+
+
+def test_inconsistent_outcome_fails():
+    with pytest.raises(SystemExit, match="outcome"):
+        labels.progress(labels.frame_table(EF), LAB.assign(outcome=[0, 0, 1]))
+
+
 def test_gap_fails():
     lab = LAB[LAB.time_s != 10.2].assign(t_stop=10.45)  # samples 10.0 and 10.6: frame 10.1 is 0.1 s from one; ok
     labels.progress(labels.frame_table(EF), lab)
