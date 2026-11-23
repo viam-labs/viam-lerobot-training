@@ -101,3 +101,9 @@ def test_download_sends_the_auth_header(tmp_path, monkeypatch):
     vp.resolve_pretrained("viam:org/name@4", tmp_path / "dl",
                           url_for=lambda *_: (url, {"Authorization": "Bearer t"}))
     assert sent == [{"Authorization": "Bearer t"}]
+
+
+def test_download_package_returns_the_unpacked_folder(tmp_path):
+    url = make_pkg(tmp_path / "p.tar.gz", {"labels.parquet": "x"})
+    root = vp.download_package("viam:org/labels@1", tmp_path / "d", url_for=lambda *_: (url, {}))
+    assert (root / "labels.parquet").exists()

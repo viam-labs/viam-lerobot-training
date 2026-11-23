@@ -20,7 +20,7 @@ def parse_ref(value: str) -> tuple[str, str, str]:
     org, slash, rest = value[len(PREFIX):].partition("/")
     name, at, version = rest.partition("@")
     if not (org and slash and name and at and version):
-        raise SystemExit(f"--pretrained {value!r}: expected viam:<org_id>/<model_name>@<version>")
+        raise SystemExit(f"{value!r}: expected viam:<org_id>/<model_name>@<version>")
     return org, name, version
 
 
@@ -45,7 +45,7 @@ def package_url(org: str, name: str, version: str) -> tuple[str, dict]:
     """(download URL, request headers) for a registry ML model package. Neither may be logged."""
     key, key_id = os.environ.get("API_KEY"), os.environ.get("API_KEY_ID")
     if not (key and key_id):
-        raise SystemExit("--pretrained viam:... needs API_KEY and API_KEY_ID (Viam training jobs set them)")
+        raise SystemExit("a viam:... package reference needs API_KEY and API_KEY_ID (Viam training jobs set them)")
     try:
         return asyncio.run(_package_url(org, name, version, key, key_id))
     except Exception as exc:  # noqa: BLE001 - any lookup failure stops the job before conversion
@@ -60,10 +60,8 @@ def checkpoint_dir(root: Path) -> Path:
     return hits[0].parent
 
 
-def resolve_pretrained(value: str | None, dest: Path, url_for=package_url) -> str | None:
-    """A viam: reference becomes a local checkpoint folder; any other value is returned unchanged."""
-    if not value or not value.startswith(PREFIX):
-        return value
+def download_package(value: str, dest: Path, url_for=package_url) -> Path:
+    """Download and unpack a viam:<org>/<name>@<version> ML model package; returns the unpack folder."""
     org, name, version = parse_ref(value)
     url, headers = url_for(org, name, version)
     if not url:
@@ -78,6 +76,13 @@ def resolve_pretrained(value: str | None, dest: Path, url_for=package_url) -> st
     except (OSError, tarfile.TarError) as exc:
         raise SystemExit(f"cannot download or unpack {value}: {exc}") from exc
     archive.unlink()
-    path = checkpoint_dir(dest / "pkg")
+    return dest / "pkg"
+
+
+def resolve_pretrained(value: str | None, dest: Path, url_for=package_url) -> str | None:
+    """A viam: reference becomes a local checkpoint folder; any other value is returned unchanged."""
+    if not value or not value.startswith(PREFIX):
+        return value
+    path = checkpoint_dir(download_package(value, dest, url_for))
     logger.info("base checkpoint %s from %s", path, value)
     return str(path)
