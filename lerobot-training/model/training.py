@@ -40,6 +40,20 @@ def versions() -> dict[str, str]:
     return out
 
 
+# ponytail: pins one converter commit for --labels until the container ships it; rebuild the container and drop this then.
+LABELS_CONVERTER_COMMIT = "fcb96ff60e8e5f6e8d6b905392d62d90322ef822"  # ConversionSummary.episode_frames
+
+
+def ensure_labels_converter() -> None:
+    """--labels needs ConversionSummary.episode_frames, newer than the container's converter: install it over the old one, deps untouched."""
+    if versions()["viam-sequence-to-lerobot"].endswith(LABELS_CONVERTER_COMMIT[:12]):
+        return
+    logger.info("labels: installing viam-sequence-to-lerobot@%s", LABELS_CONVERTER_COMMIT[:12])
+    subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--no-deps",
+                    f"viam-sequence-to-lerobot @ git+https://github.com/viam-labs/viam-sequence-to-lerobot@{LABELS_CONVERTER_COMMIT}"],
+                   check=True)
+
+
 def launch_cmd(gpus: int) -> list[str]:
     if gpus > 1:
         return ["accelerate", "launch", f"--num_processes={gpus}", "-m", "model.launch"]
@@ -111,6 +125,14 @@ def main(argv: list[str] | None = None) -> None:
     args.pretrained_ref = args.pretrained
     args.pretrained = resolve_pretrained(args.pretrained, Path(tempfile.mkdtemp(prefix="base-")))
     check_checkpoint(args)        # pre-flight: before the slow conversion
+    if args.labels:               # pre-flight too: a bad chunk size or package ref fails fast (dir outlives the run like base-*)
+        from model.viam_package import download_package
+        rendered = dict(f.partition("=")[::2] for f in train_flags(args, dataset_root="-", output_dir="-", warn=False))
+        if "--policy.chunk_size" not in rendered:
+            raise SystemExit("--labels needs a policy with --policy.chunk_size (RA-BC's delta horizon)")
+        label_chunk = int(rendered["--policy.chunk_size"])
+        label_pkg = download_package(args.labels, Path(tempfile.mkdtemp(prefix="labels-")))
+        ensure_labels_converter()  # before convert() first imports the converter
     with tempfile.TemporaryDirectory(prefix="lerobot-") as tmp:
         work = Path(tmp)
         export_dir = cloud.resolve_export_dir(args, work)
@@ -123,8 +145,14 @@ def main(argv: list[str] | None = None) -> None:
                 raise
             raise SystemExit(f"{exc}\nIf every sequence reports 'no frames from camera', check that "
                              "binary_data/ sits next to the Parquet files.") from exc
+        label_flags, label_stats = [], None
+        if args.labels:
+            from model import labels
+            label_flags, label_stats = labels.apply(
+                args.label_mode, label_pkg, summary.episode_frames,
+                dataset_root=work / "dataset", out_dir=work, chunk=label_chunk)
         run_dir = work / "run"  # must not exist: lerobot-train refuses an existing output_dir
-        flags = train_flags(args, dataset_root=work / "dataset", output_dir=run_dir) + cloud.shm_workers()
+        flags = train_flags(args, dataset_root=work / "dataset", output_dir=run_dir) + label_flags + cloud.shm_workers()
         metrics_path = work / "metrics.jsonl"
         # The child runs `-m model.launch`; make `model` importable even when run from a checkout.
         # Skipped when installed (production): a site-packages copy must not be shadowed.
@@ -135,7 +163,9 @@ def main(argv: list[str] | None = None) -> None:
         es = EarlyStop(args.early_stop_patience, args.early_stop_min_delta)
         # A new session makes the child (accelerate and its workers) a process group we can signal.
         proc = subprocess.Popen(launch_cmd(gpus) + flags, start_new_session=True,
-                                env={**os.environ, "VIAM_METRICS_PATH": str(metrics_path), "PYTHONPATH": pythonpath})
+                                env={**os.environ, "VIAM_METRICS_PATH": str(metrics_path), "PYTHONPATH": pythonpath,
+                                     "VIAM_STATE_NOISE_STD": str(args.state_noise_std),
+                                     "VIAM_STATE_DROPOUT": str(args.state_dropout)})
         try:
             stop_step, saved_best = watch(proc, metrics_path, run_dir / "checkpoints", es,
                                          prune_old=args.checkpoint == "best" or args.early_stop_patience > 0)
@@ -171,6 +201,7 @@ def main(argv: list[str] | None = None) -> None:
         "checkpoint": which, "checkpoint_note": note, "packaged_step": packaged, "best_eval_step": es.best_step,
         "stopped_early": stop_step is not None, "stop_step": stop_step,
         "early_stop_patience": args.early_stop_patience,
+        "labels": label_stats,
         "wall_time_s": round(time.monotonic() - start), "versions": pkg_versions,
     }
     (out / "train_metadata.json").write_text(json.dumps(meta, indent=2) + "\n")

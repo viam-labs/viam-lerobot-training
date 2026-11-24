@@ -7,6 +7,9 @@ import shlex
 from pathlib import Path
 
 
+RABC_POLICIES = ("pi0", "pi05")
+
+
 def unquote(value: str) -> str:
     """Viam passes `--args=cameras="'a b'"` values through with the shell quotes still on."""
     value = value.strip()
@@ -51,6 +54,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="stop after this many consecutive evals without improvement; 0 is off")
     p.add_argument("--early_stop_min_delta", type=float, default=0.0,
                    help="an eval improves only if eval_loss < best - min_delta")
+    p.add_argument("--state_noise_std", type=float, default=0.0,
+                   help="Gaussian noise on observation.state, as a fraction of each dimension's std")
+    p.add_argument("--state_dropout", type=float, default=0.0,
+                   help="probability a sample's observation.state is replaced by the dataset mean")
+    p.add_argument("--labels", type=unquote, default=None,
+                   help="viam:<org>/<name>@<version> package holding labels.parquet (cook-off critic values)")
+    p.add_argument("--label_mode", choices=["rabc", "recap"], default=None,
+                   help="rabc: RA-BC sample weights from the labels; recap: Advantage: positive/negative task labels")
     p.add_argument("--extra", type=shell_words, default=[], help="raw lerobot-train flags; applied last")
     a = p.parse_args(argv)
     if a.checkpoint is None:
@@ -71,4 +82,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         p.error("--action_space ee uses the follower's next pose: leave --action_source as next_state")
     if any(f == "--save_checkpoint" or f.startswith("--save_checkpoint=") for f in a.extra):
         p.error("--extra may not set --save_checkpoint: packaging needs the final checkpoint")
+    if a.labels and any(f.split("=")[0].startswith("--sample_weighting") for f in a.extra):
+        p.error("--extra may not set --sample_weighting when --labels is set: the labels add those flags")
+    if a.label_mode == "rabc" and a.policy not in RABC_POLICIES:  # RA-BC calls policy.forward(batch, reduction="none")
+        p.error(f"--label_mode rabc needs a policy whose forward takes `reduction` (LeRobot 0.6.2): "
+                f"{', '.join(RABC_POLICIES)}; got {a.policy}")
+    if (a.labels is None) != (a.label_mode is None):
+        p.error("--labels and --label_mode go together")
     return a
