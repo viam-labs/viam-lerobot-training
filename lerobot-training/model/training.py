@@ -40,6 +40,20 @@ def versions() -> dict[str, str]:
     return out
 
 
+# ponytail: pins one converter commit for --labels until the container ships it; rebuild the container and drop this then.
+LABELS_CONVERTER_COMMIT = "fcb96ff60e8e5f6e8d6b905392d62d90322ef822"  # ConversionSummary.episode_frames
+
+
+def ensure_labels_converter() -> None:
+    """--labels needs ConversionSummary.episode_frames, newer than the container's converter: install it over the old one, deps untouched."""
+    if versions()["viam-sequence-to-lerobot"].endswith(LABELS_CONVERTER_COMMIT[:12]):
+        return
+    logger.info("labels: installing viam-sequence-to-lerobot@%s", LABELS_CONVERTER_COMMIT[:12])
+    subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--no-deps",
+                    f"viam-sequence-to-lerobot @ git+https://github.com/viam-labs/viam-sequence-to-lerobot@{LABELS_CONVERTER_COMMIT}"],
+                   check=True)
+
+
 def launch_cmd(gpus: int) -> list[str]:
     if gpus > 1:
         return ["accelerate", "launch", f"--num_processes={gpus}", "-m", "model.launch"]
@@ -118,6 +132,7 @@ def main(argv: list[str] | None = None) -> None:
             raise SystemExit("--labels needs a policy with --policy.chunk_size (RA-BC's delta horizon)")
         label_chunk = int(rendered["--policy.chunk_size"])
         label_pkg = download_package(args.labels, Path(tempfile.mkdtemp(prefix="labels-")))
+        ensure_labels_converter()  # before convert() first imports the converter
     with tempfile.TemporaryDirectory(prefix="lerobot-") as tmp:
         work = Path(tmp)
         export_dir = cloud.resolve_export_dir(args, work)
