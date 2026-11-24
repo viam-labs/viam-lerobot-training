@@ -51,6 +51,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="stop after this many consecutive evals without improvement; 0 is off")
     p.add_argument("--early_stop_min_delta", type=float, default=0.0,
                    help="an eval improves only if eval_loss < best - min_delta")
+    p.add_argument("--state_noise_std", type=float, default=0.0,
+                   help="Gaussian noise on observation.state, as a fraction of each dimension's std")
+    p.add_argument("--state_dropout", type=float, default=0.0,
+                   help="probability a sample's observation.state is replaced by the dataset mean")
     p.add_argument("--extra", type=shell_words, default=[], help="raw lerobot-train flags; applied last")
     a = p.parse_args(argv)
     if a.checkpoint is None:

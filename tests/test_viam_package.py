@@ -24,6 +24,11 @@ def test_parse_ref():
             vp.parse_ref(bad)
 
 
+def test_parse_ref_requires_prefix():
+    with pytest.raises(SystemExit, match="viam:"):
+        vp.parse_ref("org-1/name@4")
+
+
 def test_non_viam_values_pass_through(tmp_path):
     assert vp.resolve_pretrained(None, tmp_path) is None
     assert vp.resolve_pretrained("lerobot/smolvla_base", tmp_path) == "lerobot/smolvla_base"
@@ -101,3 +106,9 @@ def test_download_sends_the_auth_header(tmp_path, monkeypatch):
     vp.resolve_pretrained("viam:org/name@4", tmp_path / "dl",
                           url_for=lambda *_: (url, {"Authorization": "Bearer t"}))
     assert sent == [{"Authorization": "Bearer t"}]
+
+
+def test_download_package_returns_the_unpacked_folder(tmp_path):
+    url = make_pkg(tmp_path / "p.tar.gz", {"labels.parquet": "x"})
+    root = vp.download_package("viam:org/labels@1", tmp_path / "d", url_for=lambda *_: (url, {}))
+    assert (root / "labels.parquet").exists()
