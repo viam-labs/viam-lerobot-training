@@ -49,9 +49,13 @@ def ensure_labels_converter() -> None:
     if versions()["viam-sequence-to-lerobot"].endswith(LABELS_CONVERTER_COMMIT[:12]):
         return
     logger.info("labels: installing viam-sequence-to-lerobot@%s", LABELS_CONVERTER_COMMIT[:12])
-    subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--no-deps",
+    # --force-reinstall: both commits report the same version, so pip would call the old one satisfied.
+    subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--no-deps", "--force-reinstall",
                     f"viam-sequence-to-lerobot @ git+https://github.com/viam-labs/viam-sequence-to-lerobot@{LABELS_CONVERTER_COMMIT}"],
                    check=True)
+    have = versions()["viam-sequence-to-lerobot"]
+    if not have.endswith(LABELS_CONVERTER_COMMIT[:12]):
+        raise SystemExit(f"labels: converter is {have} after install, need {LABELS_CONVERTER_COMMIT[:12]}")
 
 
 def launch_cmd(gpus: int) -> list[str]:
