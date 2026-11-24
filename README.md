@@ -43,11 +43,34 @@ policy that follows whichever instruction it is given; ACT and diffusion ignore 
 | `checkpoint` | `best` for `act`, else `last` | `best` packages the checkpoint with the lowest `eval_loss`; `last` packages the final one. See [Choosing a checkpoint](#choosing-a-checkpoint-when-to-trust-eval-loss) |
 | `early_stop_patience` | (off) | stop after this many consecutive evals without improvement; opting in for diffusion, smolvla, pi0, pi05 or cosmos3 logs a warning, since their eval loss is a weak signal |
 | `early_stop_min_delta` | `0` | an eval improves only if `eval_loss < best - min_delta` |
+| `labels` | unset | per-frame critic labels, `viam:<org_id>/<package>@<version>`; needs `label_mode`. See [Labels](#labels-ra-bc-and-recap) |
+| `label_mode` | unset | `rabc` (RA-BC sample weights; `pi0`/`pi05` only) or `recap` (`Advantage: positive/negative` task text); needs `labels` |
 | `extra` | unset | raw `lerobot-train` flags, applied last, e.g. `extra="'--policy.chunk_size=50 --policy.n_action_steps=50'"`. `--save_checkpoint` is rejected |
 
 To fine-tune from a model already in the Viam registry (for example a previous SmolVLA run), pass
 `pretrained=viam:<org_id>/<model_name>@<version>`. The job downloads the package with its own `API_KEY`/`API_KEY_ID`
 and uses the folder holding its `config.json` as the base checkpoint.
+
+### Labels: RA-BC and RECAP
+
+`labels` points at an ML model package holding one `labels.parquet`: one row per critic sample of a policy rollout,
+with the sequence's tag, the sample time, the critic value, the rollout's outcome and its stop time. The job joins it
+onto the converted frames by capture time:
+
+- `rabc`: progress is the critic value on policy frames and a `frame_index/chunk` ramp on demonstrations and
+  corrections. LeRobot weights each sample by its progress gain over one chunk (`--sample_weighting.type=rabc`,
+  with kappa set to the 60th percentile of policy-frame gains). Don't also pass `--sample_weighting` in `extra`.
+- `recap`: the task becomes `<task> Advantage: positive` when the gain beats that threshold (always for
+  demonstrations and corrections), else `negative`; 30% of frames keep the plain task. Prompt with
+  `Advantage: positive` at inference.
+
+Build the package without macOS metadata files, then upload it:
+
+```sh
+COPYFILE_DISABLE=1 tar czf labels.tar.gz labels.parquet
+viam packages upload --path=labels.tar.gz --org-id=<org-id> --name=<package> --version=1 \
+  --type=ml_model --model-framework=unspecified
+```
 
 Every run holds out 10% of episodes and reports `eval_loss` next to the training loss.
 
