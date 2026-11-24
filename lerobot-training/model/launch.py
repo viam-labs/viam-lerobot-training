@@ -19,7 +19,8 @@ lerobot_train.TrackioLogger = ViamLogger
 state_aug.install()
 
 # ponytail: LeRobot passes the accelerate-prepared policy, which under DDP (gpus > 1) has no .config, so
-# RA-BC's weighter fails reading chunk_size. Unwrap it; drop once upstream unwraps before the call.
+# RA-BC's weighter fails reading chunk_size. Unwrap it; drop once upstream unwraps before the call
+# (https://github.com/huggingface/lerobot/pull/5499).
 _make_sample_weighter = sample_weighting.make_sample_weighter  # lerobot_train imports it at call time
 
 
