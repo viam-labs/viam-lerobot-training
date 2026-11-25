@@ -56,6 +56,25 @@ def test_check_checkpoint_without_base_is_a_noop():
     training.check_checkpoint(parse_args([*DATA, "--policy=act"]))  # would raise if it tried to read a base
 
 
+def test_gripper_normalization_matches_vla_controller():
+    f = training.gripper_normalizer(open_value=100.0, closed_value=0.0)
+    assert f(100.0) == 0.0 and f(0.0) == 1.0 and f(25.0) == 0.75
+    g = training.gripper_normalizer(open_value=0.7, closed_value=31.1)  # arbitrary endpoints
+    assert g(0.7) == 0.0 and abs(g(31.1) - 1.0) < 1e-12
+    assert f(120.0) == 0.0 and f(-5.0) == 1.0  # clamped like the controller
+
+
+def test_install_gripper_normalizer_wraps_the_converter_global(monkeypatch):
+    import sys, types
+    conv = types.ModuleType("viam_sequence_to_lerobot.convert")
+    conv.gripper_value = lambda payload, key: payload[key]
+    monkeypatch.setitem(sys.modules, "viam_sequence_to_lerobot", types.ModuleType("viam_sequence_to_lerobot"))
+    monkeypatch.setitem(sys.modules, "viam_sequence_to_lerobot.convert", conv)
+    sys.modules["viam_sequence_to_lerobot"].convert = conv
+    training.install_gripper_normalizer(100.0, 0.0)
+    assert conv.gripper_value({"position": 25.0}, "position") == 0.75
+
+
 def test_no_convertible_episodes_hint(monkeypatch, tmp_path):
     export = build_export(tmp_path, ["cam"], n_sequences=1)
     monkeypatch.setattr(training, "convert", lambda *a: (_ for _ in ()).throw(ValueError("No convertible episodes found ...")))

@@ -46,11 +46,28 @@ def launch_cmd(gpus: int) -> list[str]:
     return [sys.executable, "-m", "model.launch"]
 
 
+def gripper_normalizer(open_value: float, closed_value: float):
+    """Raw gripper reading -> vla:controller's scale: 0 = open, 1 = closed, clamped."""
+    span = closed_value - open_value
+    return lambda v: min(1.0, max(0.0, (float(v) - open_value) / span))
+
+
+def install_gripper_normalizer(open_value: float, closed_value: float) -> None:
+    """Wrap the converter's gripper_value (looked up as a module global), so state and action both normalize."""
+    import viam_sequence_to_lerobot.convert as conv
+
+    raw = conv.gripper_value
+    norm = gripper_normalizer(open_value, closed_value)
+    conv.gripper_value = lambda *a, **kw: norm(raw(*a, **kw))
+
+
 def convert(args: argparse.Namespace, export_dir: Path, dataset_root: Path):
     """Convert the Viam export into a LeRobot v3 dataset at dataset_root (must not exist)."""
     # Imported here: lerobot must not load before logging is configured (converter's streaming.py).
     from viam_sequence_to_lerobot.convert import ConversionConfig, convert as run
 
+    if args.gripper_open is not None:
+        install_gripper_normalizer(args.gripper_open, args.gripper_closed)
     return run(ConversionConfig(
         export_dir=export_dir, output_root=dataset_root, repo_id=DATASET_REPO_ID,
         task=args.task or None, camera_components=tuple(args.cameras), arm_components=(args.arm,),
@@ -173,6 +190,8 @@ def main(argv: list[str] | None = None) -> None:
         "checkpoint": which, "checkpoint_note": note, "packaged_step": packaged, "best_eval_step": es.best_step,
         "stopped_early": stop_step is not None, "stop_step": stop_step,
         "early_stop_patience": args.early_stop_patience,
+        "gripper_normalized": None if args.gripper_open is None
+        else {"open": args.gripper_open, "closed": args.gripper_closed},
         "wall_time_s": round(time.monotonic() - start), "versions": pkg_versions,
     }
     (out / "train_metadata.json").write_text(json.dumps(meta, indent=2) + "\n")
