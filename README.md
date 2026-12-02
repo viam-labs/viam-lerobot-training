@@ -22,7 +22,7 @@ and submit a job in the dataset's org (arguments in [section 2](#2-custom-argume
 ```sh
 viam train submit custom from-registry --dataset-id=<dataset-id> --org-id=<org-id> \
   --model-name=<name> --model-version=1 \
-  --script-name=viam-labs:lerobot-training --version=0.2.0 --container-id=<container-id> \
+  --script-name=viam-labs:lerobot-training --version=0.2.1 --container-id=<container-id> \
   --args=arm=follower-arm,cameras="'overhead-cam wrist-cam'",image_size=224,policy=act
 viam train logs --job-id=<job-id>
 ```
