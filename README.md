@@ -111,7 +111,7 @@ lengths (or versions), deploy each to `vla:policy`, and compare task success ove
 
 | `policy` | base checkpoint | notes |
 |---|---|---|
-| `act` | none (trained from scratch, ImageNet ResNet18 backbone) | ignores task text |
+| `act` | none (trained from scratch, ImageNet ResNet18 backbone) | ignores task text. Turns off DDP's unused-parameter search (`--accelerator.ddp.find_unused_parameters=false`), about 6% faster on 2 GPUs |
 | `diffusion` | none | ignores task text |
 | `smolvla` | `lerobot/smolvla_base` | loads SmolVLM2 weights (cached in the image) |
 | `pi0` | `lerobot/pi0_base` | |

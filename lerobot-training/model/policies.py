@@ -40,7 +40,9 @@ _COSMOS3 = {
 # (pi05.mdx:233-239). pretrained_path starts from class defaults, so the fields where a base's
 # config.json differs from them (architecture / preprocessing) are pinned explicitly below.
 CURATED: dict[str, dict[str, str]] = {
-    "act": {"--policy.type": "act"},
+    # Every ACT parameter gets a gradient, so DDP's per-step unused-parameter search is wasted work:
+    # 6% more samples/s on 2 GPUs, same eval loss. A policy with unused parameters fails loudly at step 1.
+    "act": {"--policy.type": "act", "--accelerator.ddp.find_unused_parameters": "false"},
     "diffusion": {"--policy.type": "diffusion"},
     "smolvla": {
         "--policy.type": "smolvla",
