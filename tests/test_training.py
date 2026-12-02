@@ -163,6 +163,28 @@ def test_main_without_a_finite_eval_loss_packages_last_and_says_so(monkeypatch, 
 
 
 @pytest.mark.lerobot
+def test_gripper_normalization_reaches_the_real_converter(monkeypatch, tmp_path):
+    """Guards the wrap: a converter bump that inlines or re-imports gripper_value would train raw values silently."""
+    import numpy as np
+    import pyarrow.parquet as pq
+    import viam_sequence_to_lerobot.convert as conv
+    from model import cloud
+
+    monkeypatch.setattr(conv, "gripper_value", conv.gripper_value)  # undo the wrap after the test
+    export = build_export(tmp_path, ["cam"], n_sequences=2, gripper="g")
+    files = [f"--{k}={v}" for k, v in local_files(export).items()]
+    args = parse_args([*files, "--model_output_directory=o", "--arm=follower-arm", "--cameras=cam", "--grippers=g",
+                       "--gripper_open=100", "--gripper_closed=0", "--image_size=64", "--workers=1"])
+    args.vcodec = cloud.choose_vcodec("auto")
+    training.convert(args, export, tmp_path / "ds")
+    table = pq.read_table(next((tmp_path / "ds" / "data").rglob("*.parquet")))
+    for column in ("observation.state", "action"):
+        rows = np.array(table.column(column).to_pylist())
+        # The fixture's raw gripper reading equals joint_0 (the tick), so normalized = 1 - joint_0/100.
+        np.testing.assert_allclose(rows[:, -1], 1 - rows[:, 0] / 100, atol=1e-6, err_msg=column)
+
+
+@pytest.mark.lerobot
 def test_end_to_end_act(tmp_path):
     export = build_export(tmp_path, ["cam"], n_sequences=5)
     out = tmp_path / "out"
