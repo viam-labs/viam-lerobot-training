@@ -35,7 +35,7 @@ running locally or building and uploading your own copy.
 Configure the [capture control sensor](https://docs.viam.com/data/capture-sync/capture-on-demand/) with:
 - each camera on `GetImages`;
 - the follower arm on `JointPositions`;
-- optionally one gripper on `DoCommand`, with a fixed `docommand_input` whose response holds its position as a number (under `position` unless you set `gripper_key`). Make it a percentage of the gripper's travel (0-100), not raw driver units: the value is trained on unscaled;
+- optionally one gripper on `DoCommand`, with a fixed `docommand_input` whose response holds its position as a number (under `position` unless you set `gripper_key`). The value is trained on unscaled unless you pass `gripper_open` / `gripper_closed` (below);
 - optionally, a teleop leader arm on `JointPositions`.
 
 Use the same frequency for all of them, e.g. 10 Hz. Every frame needs a reading from every component within 50 ms. Call
@@ -53,6 +53,7 @@ policy that follows whichever instruction it is given; ACT and diffusion ignore 
 | `arm` | required | the one follower arm component (the controller drives one arm) |
 | `grippers` | unset | at most one gripper, captured with `DoCommand` |
 | `gripper_key` | `position` | numeric field of the gripper's `DoCommand` response |
+| `gripper_open`, `gripper_closed` | unset | the gripper's raw reading fully open / fully closed (both, with `grippers`). State and action become 0 = open ... 1 = closed (clamped), what `vla:controller`'s `do_command` gripper feeds the policy. Without them the raw value is trained and the controller's scale won't match |
 | `action_space` | `joints` | `ee` trains on the absolute end-effector pose plus gripper (needs `EndPosition` captured; not with a leader `action_source`) |
 | `cameras` | required | space-separated camera components; the first is the frame clock |
 | `action_source` | `next_state` | or a leader arm component whose `JointPositions` is the action (arm-only: not with a gripper) |
@@ -185,28 +186,26 @@ Run the job in the dataset's org: reading another org's images fails with `OSErr
 ### Outputs
 
 Everything in `--model_output_directory` is published as the model version:
-`config.json`, `model.safetensors`, the pre/post-processor files, `meta/info.json` (what the controller reads to
-infer `cameras` and `state_joint_indices`), `train_metadata.json` (flags, final losses, episode and frame counts, versions)
+`config.json`, `model.safetensors`, the pre/post-processor files, `meta/info.json` (the model's feature keys and dimensions), `train_metadata.json` (flags, final losses, episode and frame counts, versions)
 and `model_metrics.json` (charted on the job page).
 
 ## Module config
 
 Deploy the trained model as an ML model package for the `viam-labs:vla:policy` service, then pair it with a
 `viam-labs:vla:controller` (see the [module README](https://github.com/viam-labs/vla-inference-service)).
-`cameras` is a list and `state_joint_indices` is omitted: the controller infers both from the model's `meta/info.json`.
+`cameras` is a `{feature_key: camera}` map and `state_joint_indices` is required: current `vla` rejects the list form
+and does not infer either from `meta/info.json`. The feature keys are `observation.images.<camera>` with `-` and `.` in the
+camera name replaced by `_`; `state_joint_indices` lists the arm joints in the state (`[0 .. n_joints-1]`, e.g. `[0,1,2,3,4]`).
 
 ```json
 {
   "policy_service": "vla-policy",
   "arm": "follower-arm",
-  "cameras": ["overhead-cam", "wrist-cam"],
+  "cameras": {"observation.images.overhead_cam": "overhead-cam", "observation.images.wrist_cam": "wrist-cam"},
+  "state_joint_indices": [0, 1, 2, 3, 4],
   "task": "open the box"
 }
 ```
-
-List-form `cameras` and an omitted `state_joint_indices` need a `viam-labs:vla` module release that includes the
-`meta/info.json` wiring (the release after 0.3.0). Older module versions need the explicit `{feature_key: camera}` map
-and `state_joint_indices` (`[0 .. state_dim-1]`).
 
 For a VLA model, `{"command": "start", "task": "close the box"}` overrides the configured `task`.
 

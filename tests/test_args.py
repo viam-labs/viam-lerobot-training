@@ -24,6 +24,18 @@ def test_one_gripper_is_accepted():
     assert parse_args(BASE + ["--grippers=g"]).grippers == ["g"]
 
 
+def test_gripper_endpoints_parse_and_must_differ():
+    a = parse_args([*BASE, "--grippers=follower-gripper", "--gripper_open=100", "--gripper_closed=0"])
+    assert (a.gripper_open, a.gripper_closed) == (100.0, 0.0)
+    assert parse_args(BASE).gripper_open is None
+    with pytest.raises(SystemExit):
+        parse_args([*BASE, "--grippers=g", "--gripper_open=5", "--gripper_closed=5"])
+    with pytest.raises(SystemExit):
+        parse_args([*BASE, "--grippers=g", "--gripper_open=100"])  # both or neither
+    with pytest.raises(SystemExit):
+        parse_args([*BASE, "--gripper_open=100", "--gripper_closed=0"])  # needs --grippers
+
+
 def test_ee_action_space_is_accepted():
     assert parse_args(BASE + ["--action_space=ee"]).action_space == "ee"
 

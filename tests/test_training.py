@@ -56,6 +56,25 @@ def test_check_checkpoint_without_base_is_a_noop():
     training.check_checkpoint(parse_args([*DATA, "--policy=act"]))  # would raise if it tried to read a base
 
 
+def test_gripper_normalization_matches_vla_controller():
+    f = training.gripper_normalizer(open_value=100.0, closed_value=0.0)
+    assert f(100.0) == 0.0 and f(0.0) == 1.0 and f(25.0) == 0.75
+    g = training.gripper_normalizer(open_value=0.7, closed_value=31.1)  # arbitrary endpoints
+    assert g(0.7) == 0.0 and abs(g(31.1) - 1.0) < 1e-12
+    assert f(120.0) == 0.0 and f(-5.0) == 1.0  # clamped like the controller
+
+
+def test_install_gripper_normalizer_wraps_the_converter_global(monkeypatch):
+    import sys, types
+    conv = types.ModuleType("viam_sequence_to_lerobot.convert")
+    conv.gripper_value = lambda payload, key: payload[key]
+    monkeypatch.setitem(sys.modules, "viam_sequence_to_lerobot", types.ModuleType("viam_sequence_to_lerobot"))
+    monkeypatch.setitem(sys.modules, "viam_sequence_to_lerobot.convert", conv)
+    sys.modules["viam_sequence_to_lerobot"].convert = conv
+    training.install_gripper_normalizer(100.0, 0.0)
+    assert conv.gripper_value({"position": 25.0}, "position") == 0.75
+
+
 def test_no_convertible_episodes_hint(monkeypatch, tmp_path):
     export = build_export(tmp_path, ["cam"], n_sequences=1)
     monkeypatch.setattr(training, "convert", lambda *a: (_ for _ in ()).throw(ValueError("No convertible episodes found ...")))
@@ -141,6 +160,28 @@ def test_main_without_a_finite_eval_loss_packages_last_and_says_so(monkeypatch, 
     assert (out / "model.safetensors").read_text() == "20"
     assert (meta["checkpoint"], meta["best_eval_step"]) == ("last", None)
     assert "no finite eval_loss" in meta["checkpoint_note"]
+
+
+@pytest.mark.lerobot
+def test_gripper_normalization_reaches_the_real_converter(monkeypatch, tmp_path):
+    """Guards the wrap: a converter bump that inlines or re-imports gripper_value would train raw values silently."""
+    import numpy as np
+    import pyarrow.parquet as pq
+    import viam_sequence_to_lerobot.convert as conv
+    from model import cloud
+
+    monkeypatch.setattr(conv, "gripper_value", conv.gripper_value)  # undo the wrap after the test
+    export = build_export(tmp_path, ["cam"], n_sequences=2, gripper="g")
+    files = [f"--{k}={v}" for k, v in local_files(export).items()]
+    args = parse_args([*files, "--model_output_directory=o", "--arm=follower-arm", "--cameras=cam", "--grippers=g",
+                       "--gripper_open=100", "--gripper_closed=0", "--image_size=64", "--workers=1"])
+    args.vcodec = cloud.choose_vcodec("auto")
+    training.convert(args, export, tmp_path / "ds")
+    table = pq.read_table(next((tmp_path / "ds" / "data").rglob("*.parquet")))
+    for column in ("observation.state", "action"):
+        rows = np.array(table.column(column).to_pylist())
+        # The fixture's raw gripper reading equals joint_0 (the tick), so normalized = 1 - joint_0/100.
+        np.testing.assert_allclose(rows[:, -1], 1 - rows[:, 0] / 100, atol=1e-6, err_msg=column)
 
 
 @pytest.mark.lerobot

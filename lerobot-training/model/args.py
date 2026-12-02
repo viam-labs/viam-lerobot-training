@@ -30,6 +30,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--arm", type=unquote, required=True, help="the one follower arm component")
     p.add_argument("--grippers", type=words, default=[], help="zero or one gripper captured with DoCommand")
     p.add_argument("--gripper_key", default="position")
+    p.add_argument("--gripper_open", type=float, default=None,
+                   help="the gripper's raw reading fully open; with --gripper_closed, normalizes it to 0 = open, 1 = closed")
+    p.add_argument("--gripper_closed", type=float, default=None, help="the gripper's raw reading fully closed")
     p.add_argument("--action_space", default="joints", choices=["joints", "ee"],
                    help="joints, or ee: absolute end-effector pose (from EndPosition) plus gripper")
     p.add_argument("--cameras", type=words, required=True, help="camera components; the first is the frame clock")
@@ -65,6 +68,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         p.error("--arm takes exactly one arm: this controller drives one arm")
     if len(a.grippers) > 1:
         p.error("--grippers takes at most one gripper")
+    if (a.gripper_open is None) != (a.gripper_closed is None):
+        p.error("--gripper_open and --gripper_closed go together: give both or neither")
+    if a.gripper_open is not None:
+        if a.gripper_open == a.gripper_closed:
+            p.error("--gripper_open and --gripper_closed must differ")
+        if not a.grippers:
+            p.error("--gripper_open/--gripper_closed need --grippers")
     if not a.cameras:
         p.error("--cameras must name at least one camera")
     if a.action_source == a.arm:
