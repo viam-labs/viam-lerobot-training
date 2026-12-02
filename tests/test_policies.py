@@ -186,3 +186,10 @@ def test_generative_policy_with_patience_warns_that_eval_loss_is_weak(caplog):
 def test_last_with_no_patience_keeps_lerobots_save_cadence_for_generative_policies():
     f = train_flags(args(policy="smolvla", checkpoint="last"), dataset_root="/d", output_dir="/o")
     assert flag(f, "--save_freq") is None
+
+
+def test_act_skips_ddp_unused_parameter_search():
+    assert flag(train_flags(args(), dataset_root="/d", output_dir="/o"),
+                "--accelerator.ddp.find_unused_parameters") == "false"
+    f = train_flags(args(extra=["--accelerator.ddp.find_unused_parameters=true"]), dataset_root="/d", output_dir="/o")
+    assert flag(f, "--accelerator.ddp.find_unused_parameters") == "true"
