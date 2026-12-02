@@ -186,3 +186,13 @@ def test_generative_policy_with_patience_warns_that_eval_loss_is_weak(caplog):
 def test_last_with_no_patience_keeps_lerobots_save_cadence_for_generative_policies():
     f = train_flags(args(policy="smolvla", checkpoint="last"), dataset_root="/d", output_dir="/o")
     assert flag(f, "--save_freq") is None
+
+
+def test_act_batch_and_loader_workers(monkeypatch):
+    import model.policies as policies
+    monkeypatch.setattr(policies.os, "sched_getaffinity", lambda _: set(range(21)), raising=False)
+    f = train_flags(args(), dataset_root="/d", output_dir="/o", gpus=2)
+    assert (flag(f, "--batch_size"), flag(f, "--num_workers")) == ("32", "8")  # (21 - 2) // 2 = 9, capped at 8
+    f = train_flags(args(batch_size=16, extra=["--num_workers=2"]), dataset_root="/d", output_dir="/o", gpus=2)
+    assert (flag(f, "--batch_size"), flag(f, "--num_workers")) == ("16", "2")
+    assert flag(train_flags(args(policy="smolvla"), dataset_root="/d", output_dir="/o"), "--num_workers") is None

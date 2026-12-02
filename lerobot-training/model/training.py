@@ -141,7 +141,7 @@ def main(argv: list[str] | None = None) -> None:
             raise SystemExit(f"{exc}\nIf every sequence reports 'no frames from camera', check that "
                              "binary_data/ sits next to the Parquet files.") from exc
         run_dir = work / "run"  # must not exist: lerobot-train refuses an existing output_dir
-        flags = train_flags(args, dataset_root=work / "dataset", output_dir=run_dir) + cloud.shm_workers()
+        flags = train_flags(args, dataset_root=work / "dataset", output_dir=run_dir, gpus=gpus) + cloud.shm_workers()
         metrics_path = work / "metrics.jsonl"
         # The child runs `-m model.launch`; make `model` importable even when run from a checkout.
         # Skipped when installed (production): a site-packages copy must not be shadowed.

@@ -9,6 +9,7 @@ train_metadata.json should show one value).
 from __future__ import annotations
 
 import logging
+import os
 
 logger = logging.getLogger("lerobot-training")
 
@@ -40,7 +41,9 @@ _COSMOS3 = {
 # (pi05.mdx:233-239). pretrained_path starts from class defaults, so the fields where a base's
 # config.json differs from them (architecture / preprocessing) are pinned explicitly below.
 CURATED: dict[str, dict[str, str]] = {
-    "act": {"--policy.type": "act"},
+    # LeRobot's batch 8 used 3.8 of 40 GB per A100 and update_s was mostly fixed overhead: 32 per device
+    # (64 on Viam's 2 GPUs) fills the GPUs better. The lr stays at ACT's 1e-5.
+    "act": {"--policy.type": "act", "--batch_size": "32"},
     "diffusion": {"--policy.type": "diffusion"},
     "smolvla": {
         "--policy.type": "smolvla",
@@ -127,7 +130,13 @@ def _value(flags: list[str], key: str) -> str | None:
     return None
 
 
-def train_flags(args, *, dataset_root, output_dir, warn=True) -> list[str]:
+def loader_workers(gpus: int) -> int:
+    """DataLoader workers per rank: split the CPUs the job may use, leaving one per rank's main process."""
+    cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 2)
+    return max(1, min(8, (cpus - max(gpus, 1)) // max(gpus, 1)))  # 8: past that, workers only add RAM
+
+
+def train_flags(args, *, dataset_root, output_dir, warn=True, gpus=1) -> list[str]:
     flags = {
         **FIXED,
         "--dataset.repo_id": DATASET_REPO_ID,
@@ -144,6 +153,8 @@ def train_flags(args, *, dataset_root, output_dir, warn=True) -> list[str]:
             flags["--eval_steps"] = str(min(int(flags["--eval_steps"]), max(1, args.steps // 5)))
     if args.batch_size is not None:
         flags["--batch_size"] = str(args.batch_size)
+    if args.policy == "act":  # its 4x batch decodes 4x the frames per step
+        flags["--num_workers"] = str(loader_workers(gpus))
     extra = _as_dict(args.extra)
     flags.update(extra)
     if args.policy in COSMOS3:

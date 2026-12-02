@@ -65,7 +65,7 @@ policy that follows whichever instruction it is given; ACT and diffusion ignore 
 | `policy` | `act` | a curated name (below) or any LeRobot policy type |
 | `pretrained` | the curated base | checkpoint to fine-tune (Hugging Face id, directory, or `viam:<org_id>/<model>@<version>`); the job downloads it |
 | `steps` | LeRobot's | training steps |
-| `batch_size` | LeRobot's | per device |
+| `batch_size` | `32` for `act`, else LeRobot's (8) | per device: the effective batch is this times the GPU count (2 on Viam) |
 | `checkpoint` | `best` for `act`, else `last` | `best` packages the checkpoint with the lowest `eval_loss`; `last` packages the final one. See [Choosing a checkpoint](#choosing-a-checkpoint-when-to-trust-eval-loss) |
 | `early_stop_patience` | (off) | stop after this many consecutive evals without improvement; opting in for diffusion, smolvla, pi0, pi05 or cosmos3 logs a warning, since their eval loss is a weak signal |
 | `early_stop_min_delta` | `0` | an eval improves only if `eval_loss < best - min_delta` |
@@ -111,7 +111,7 @@ lengths (or versions), deploy each to `vla:policy`, and compare task success ove
 
 | `policy` | base checkpoint | notes |
 |---|---|---|
-| `act` | none (trained from scratch, ImageNet ResNet18 backbone) | ignores task text |
+| `act` | none (trained from scratch, ImageNet ResNet18 backbone) | ignores task text. Batch 32 per device (LeRobot's 8 used under 4 GB of a 40 GB A100), with DataLoader workers split across the job's CPUs (up to 8 per GPU). Each step sees 4x the samples of LeRobot's default, so size `steps` by epochs |
 | `diffusion` | none | ignores task text |
 | `smolvla` | `lerobot/smolvla_base` | loads SmolVLM2 weights (cached in the image) |
 | `pi0` | `lerobot/pi0_base` | |
