@@ -13,7 +13,7 @@ per org, register the container:
 
 ```sh
 viam train containers register --org-id=<org-id> \
-  --uri=docker.io/hipsterbrown/viam-lerobot-training:0.1.0-1 --description="LeRobot 02655292c training"
+  --uri=docker.io/hipsterbrown/viam-lerobot-training:0.1.0-2 --description="LeRobot 02655292c training"
 viam train containers list --org-id=<org-id>    # note the container's id
 ```
 

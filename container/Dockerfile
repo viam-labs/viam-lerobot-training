@@ -45,13 +45,16 @@ RUN python3 -c "import torchvision; torchvision.models.resnet18(weights='IMAGENE
 # model.launch swaps ViamLogger in for lerobot_train.TrackioLogger: fail the build if that seam moves.
 RUN python3 -c "import lerobot.scripts.lerobot_train as t; assert hasattr(t, 'TrackioLogger')"
 
-# Jobs download checkpoints (lerobot/pi05_base, ~15 GB) into this cache, so it is writable.
+# Jobs download checkpoints (lerobot/pi05_base, ~15 GB) into this cache, so it is writable. Each RUN makes
+# only what it added writable: a chmod -R copies every file it touches into a new layer, and once
+# re-copied the 4 GB SmolVLM2 cache twice (17 GB image instead of 9).
 # Build with: --secret id=hf_token,src=$HOME/.cache/huggingface/token
 ENV HF_HOME=/opt/hf
 
 # smolvla loads its VLM weights (load_vlm_weights=true, config.vlm_model_name) from this repo at
 # job start; cache it so jobs never download it on GPU time.
-RUN python3 -c "from huggingface_hub import snapshot_download; snapshot_download('HuggingFaceTB/SmolVLM2-500M-Video-Instruct')"
+RUN python3 -c "from huggingface_hub import snapshot_download; snapshot_download('HuggingFaceTB/SmolVLM2-500M-Video-Instruct')" \
+    && find /opt/hf ! -perm -a+rw -exec chmod a+rwX {} +
 
 # pi0/pi05 tokenize task text with PaliGemma's tokenizer, which is gated on Hugging Face. LeRobot
 # loads 'google/paligemma-3b-pt-224' with no revision, so cache the default branch; jobs (which have
@@ -61,7 +64,7 @@ RUN --mount=type=secret,id=hf_token,required=true \
 AutoTokenizer.from_pretrained('google/paligemma-3b-pt-224', use_fast=True, padding_side='right')"
 RUN python3 -c "from transformers import AutoTokenizer; \
 AutoTokenizer.from_pretrained('google/paligemma-3b-pt-224', use_fast=True, padding_side='right')" \
-    && chmod -R a+rwX /opt/hf
+    && find /opt/hf ! -perm -a+rw -exec chmod a+rwX {} +
 
 # Cosmos3 loads its tokenizer with AutoTokenizer.from_pretrained('nvidia/Cosmos3-Nano' or
 # '-Edge') (processor_cosmos3.py). Neither repo is gated, so no token; cache both for jobs.
@@ -70,5 +73,5 @@ RUN python3 -c "from transformers import AutoTokenizer; \
 [AutoTokenizer.from_pretrained(r) for r in ('nvidia/Cosmos3-Nano', 'nvidia/Cosmos3-Edge')]" \
     && HF_HUB_OFFLINE=1 python3 -c "from transformers import AutoTokenizer; \
 [AutoTokenizer.from_pretrained(r) for r in ('nvidia/Cosmos3-Nano', 'nvidia/Cosmos3-Edge')]" \
-    && chmod -R a+rwX /opt/hf
+    && find /opt/hf ! -perm -a+rw -exec chmod a+rwX {} +
 COPY container/GEMMA_TERMS.txt /opt/licenses/GEMMA_TERMS.txt
