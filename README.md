@@ -5,6 +5,31 @@ policy from a Viam **sequence dataset**, for the `viam-labs:vla:policy` module. 
 LeRobot dataset (via `viam-sequence-to-lerobot`), `lerobot-train`, checkpoint. LeRobot is pinned to commit
 `02655292c` in the container.
 
+## Quick start
+
+The script is public in the Viam registry as `viam-labs:lerobot-training`, and the container is public on Docker Hub,
+so you don't need to build anything. Record a sequence dataset ([section 1](#1-record-demonstrations)), then, once
+per org, register the container:
+
+```sh
+viam train containers register --org-id=<org-id> \
+  --uri=docker.io/hipsterbrown/viam-lerobot-training:0.1.0-1 --description="LeRobot 02655292c training"
+viam train containers list --org-id=<org-id>    # note the container's id
+```
+
+and submit a job in the dataset's org (arguments in [section 2](#2-custom-arguments)):
+
+```sh
+viam train submit custom from-registry --dataset-id=<dataset-id> --org-id=<org-id> \
+  --model-name=<name> --model-version=1 \
+  --script-name=viam-labs:lerobot-training --version=0.1.0 --container-id=<container-id> \
+  --args=arm=follower-arm,cameras="'overhead-cam wrist-cam'",image_size=224,policy=act
+viam train logs --job-id=<job-id>
+```
+
+Deploy the trained model with the `viam-labs:vla` module ([Module config](#module-config)). Sections 3 to 5 are for
+running locally or building and uploading your own copy.
+
 ## 1. Record demonstrations
 
 Configure the [capture control sensor](https://docs.viam.com/data/capture-sync/capture-on-demand/) with:
@@ -91,7 +116,7 @@ lengths (or versions), deploy each to `vla:policy`, and compare task success ove
 | `pi0` | `lerobot/pi0_base` | |
 | `pi05` | `lerobot/pi05_base` | LoRA (rank 32, alpha 32, lr 2.5e-4 decaying to 2.5e-5): a full fine-tune does not fit one 40 GB GPU; the adapter is merged at packaging and saved in bf16. Chunk 20 / 20 steps (2 s at 10 Hz; LeRobot's LIBERO recipe is 50/10). The recipe sets bf16 and gradient checkpointing (the config defaults to float32 without it, which ran out of memory on a 40 GB A100 at batch 16 and 32 per device). Use `batch_size=16` per device (32 on 2 GPUs) until 32 is confirmed to fit on 40 GB; jobs can land on 40 GB GPUs. Size `steps` by epochs, e.g. about 10 epochs (LeRobot's LIBERO recipe is about 7). Needs the full container: the gated PaliGemma tokenizer is cached there |
 | `cosmos3` | `lerobot/Cosmos3-Nano` | policy type `cosmos3_nano`; bf16, gradient checkpointing. 16.5B params: needs 80 GB GPUs (LoRA at batch 4 needs 64 GB); use `cosmos3_edge` on 40 GB. Selecting it logs a warning |
-| `cosmos3_edge` | `lerobot/Cosmos3-Edge` | LoRA (rank 16, alpha 32, lr 5e-4), `use_state` on, chunk 16, bf16; slim-2 container (ACT, diffusion, smolvla plus transformers/diffusers). Leaving out `steps` now defaults to 16000, and the lr schedule (warmup `min(500, steps/10)`, decay to `steps`) follows it unless `extra` sets them. `view_description`'s default assumes the camera order "third-person then wrist": pass cameras in that order |
+| `cosmos3_edge` | `lerobot/Cosmos3-Edge` | LoRA (rank 16, alpha 32, lr 5e-4), `use_state` on, chunk 16, bf16. Leaving out `steps` now defaults to 16000, and the lr schedule (warmup `min(500, steps/10)`, decay to `steps`) follows it unless `extra` sets them. `view_description`'s default assumes the camera order "third-person then wrist": pass cameras in that order |
 
 `evo1` is not curated: its recipe is two-stage (stage 1 from `--policy.type=evo1`, stage 2 from the stage-1
 output) and there is no released LeRobot-format base checkpoint. Use `policy=evo1` with `extra` for the flags you need,
@@ -117,7 +142,7 @@ Build a local `<image>` with
 Tests: `pip install -r requirements-dev.txt`, then `python -m pytest -q`. Tests marked `lerobot` need LeRobot installed
 (`requirements-lerobot.txt`, or the container); the end-to-end smoke test trains a tiny ACT on CPU in about 10 s.
 
-## 4. Build and register the container
+## 4. Build and register your own container
 
 ```sh
 docker buildx build --platform linux/amd64 -f container/Dockerfile \
@@ -134,7 +159,7 @@ Building needs a Hugging Face token (from `hf auth login`) whose account has acc
 `google/paligemma-3b-pt-224`; the image redistributes that tokenizer under the Gemma Terms of Use,
 included at `/opt/licenses/GEMMA_TERMS.txt`.
 
-## 5. Upload and train
+## 5. Upload your own copy and train
 
 ```sh
 COPYFILE_DISABLE=1 tar --exclude=__pycache__ -czf lerobot-training.tar.gz lerobot-training/
