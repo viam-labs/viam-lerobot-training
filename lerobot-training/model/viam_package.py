@@ -1,4 +1,4 @@
-"""viam:<org_id>/<model_name>@<version>: a Viam registry ML model package, used by --pretrained (base checkpoint) and --labels.
+"""viam:<org_id>/<model_name>@<version>: a Viam registry ML model package, used by --pretrained (the base checkpoint).
 
 Viam training jobs set API_KEY / API_KEY_ID: an org-scoped key with the submitter's permissions."""
 

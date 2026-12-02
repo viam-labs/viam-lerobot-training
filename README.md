@@ -167,7 +167,7 @@ and `model_metrics.json` (charted on the job page).
 ## Module config
 
 Deploy the trained model as an ML model package for the `viam-labs:vla:policy` service, then pair it with a
-`viam-labs:vla:controller` (see the [module README](https://github.com/viam-labs/viam-vla-inference-service)).
+`viam-labs:vla:controller` (see the [module README](https://github.com/viam-labs/vla-inference-service)).
 `cameras` is a list and `state_joint_indices` is omitted: the controller infers both from the model's `meta/info.json`.
 
 ```json
