@@ -1,4 +1,3 @@
-import os
 from argparse import Namespace
 
 import pyarrow as pa
@@ -89,16 +88,11 @@ def test_auto_vcodec_picks_a_codec_that_encodes():
     assert cloud.choose_vcodec("auto") in cloud.VCODEC_CANDIDATES[1:]
 
 
-def test_small_shm_forces_main_process_loading(monkeypatch, tmp_path):
-    monkeypatch.setattr(cloud, "SHM", tmp_path)  # exists on every OS
-    monkeypatch.setattr(cloud.shutil, "disk_usage", lambda p: type("U", (), {"total": 64 << 20})())
-    monkeypatch.setenv("NCCL_SHM_DISABLE", "x")
-    monkeypatch.delenv("NCCL_SHM_DISABLE")  # registered, so teardown restores the pre-test state
+def test_small_shm_forces_main_process_loading(monkeypatch):
+    monkeypatch.setattr(cloud.env, "small_shm", lambda: True)
     assert cloud.shm_workers() == ["--num_workers=0", "--persistent_workers=false"]
-    assert os.environ["NCCL_SHM_DISABLE"] == "1"
 
 
-def test_large_shm_adds_nothing(monkeypatch, tmp_path):
-    monkeypatch.setattr(cloud, "SHM", tmp_path)
-    monkeypatch.setattr(cloud.shutil, "disk_usage", lambda p: type("U", (), {"total": 2 << 30})())
+def test_large_shm_adds_nothing(monkeypatch):
+    monkeypatch.setattr(cloud.env, "small_shm", lambda: False)
     assert cloud.shm_workers() == []

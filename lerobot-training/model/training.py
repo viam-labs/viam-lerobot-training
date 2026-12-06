@@ -19,6 +19,8 @@ import time
 from importlib import metadata
 from pathlib import Path
 
+from viam_training_kit import cache, gcs
+
 from model import cloud
 from model.args import parse_args
 from model.earlystop import EarlyStop, stop_group, watch
@@ -29,6 +31,13 @@ from model.viam_package import resolve_pretrained
 
 logger = logging.getLogger("lerobot-training")
 PACKAGE_DIR = Path(__file__).resolve().parents[1]  # the dir holding `model/`
+CACHE_FORMAT = 1  # bump when the cached layout (dataset/ + conversion.json) changes
+# Everything that changes the converted dataset. --workers only changes how fast it is made.
+CONVERSION_ARGS = ("arm", "cameras", "grippers", "gripper_key", "gripper_open", "gripper_closed", "action_space",
+                   "action_source", "fps", "image_size", "task", "vcodec")
+# A holder that dies stops refreshing its lock, which then goes stale, so waiting long only costs
+# time when the holder is alive and converting, and converting here would take as long.
+CACHE_WAIT_S = 4 * 3600
 
 
 def versions() -> dict[str, str]:
@@ -76,6 +85,45 @@ def convert(args: argparse.Namespace, export_dir: Path, dataset_root: Path):
         action_arm=None if args.action_source == "next_state" else args.action_source,
         fps=args.fps, image_size=args.image_size, vcodec=args.vcodec, workers=args.workers,
     ))
+
+
+def build_dataset(args: argparse.Namespace, work: Path, dest: Path) -> None:
+    """Convert into dest/dataset and record the counts in dest/conversion.json (cached with it)."""
+    export_dir = cloud.resolve_export_dir(args, work)
+    try:
+        summary = convert(args, export_dir, dest / "dataset")
+    except ValueError as exc:
+        # load_export silently drops images whose files are missing, so a misplaced
+        # binary_data/ only shows up here, as every sequence lacking camera frames.
+        if not str(exc).startswith("No convertible episodes"):
+            raise
+        raise SystemExit(f"{exc}\nIf every sequence reports 'no frames from camera', check that "
+                         "binary_data/ sits next to the Parquet files.") from exc
+    (dest / "conversion.json").write_text(json.dumps({
+        "episodes": summary.episodes_written, "frames": summary.frames_written,
+        "skipped_sequences": len(summary.skipped), "tasks": sorted(summary.tasks_written)}))
+
+
+def converted_dataset(args: argparse.Namespace, work: Path, pkg_versions: dict) -> tuple[Path, dict, str]:
+    """(dataset root, conversion counts, cache outcome). Jobs with the same data and settings convert once.
+
+    The cache lives in the org's training bucket, so it is used only when the output dir is on /gcs.
+    """
+    dest = work / "converted"
+    if args.no_dataset_cache or not str(args.model_output_directory).startswith("/gcs/"):
+        dest.mkdir()
+        build_dataset(args, work, dest)
+        outcome = "off"
+    else:
+        settings = {k: getattr(args, k) for k in CONVERSION_ARGS} | {
+            "format": CACHE_FORMAT, "converter": pkg_versions.get("viam-sequence-to-lerobot"),
+            "lerobot": pkg_versions.get("lerobot")}
+        key = cache.cache_key([args.sequences_file, args.tabular_data_file, args.binary_data_file], settings)
+        bucket = gcs.client().bucket(gcs.bucket_from_mount(args.model_output_directory))
+        outcome = cache.fetch_or_build(bucket, f"_cache/lerobot/{key}", dest,
+                                       lambda d: build_dataset(args, work, d), wait_s=CACHE_WAIT_S)
+        logger.info("Dataset cache %s: _cache/lerobot/%s", outcome, key)
+    return dest / "dataset", json.loads((dest / "conversion.json").read_text()), outcome
 
 
 def checkpoint_config(base: str) -> dict:
@@ -130,18 +178,9 @@ def main(argv: list[str] | None = None) -> None:
     check_checkpoint(args)        # pre-flight: before the slow conversion
     with tempfile.TemporaryDirectory(prefix="lerobot-") as tmp:
         work = Path(tmp)
-        export_dir = cloud.resolve_export_dir(args, work)
-        try:
-            summary = convert(args, export_dir, work / "dataset")
-        except ValueError as exc:
-            # load_export silently drops images whose files are missing, so a misplaced
-            # binary_data/ only shows up here, as every sequence lacking camera frames.
-            if not str(exc).startswith("No convertible episodes"):
-                raise
-            raise SystemExit(f"{exc}\nIf every sequence reports 'no frames from camera', check that "
-                             "binary_data/ sits next to the Parquet files.") from exc
+        dataset_root, conversion, cache_outcome = converted_dataset(args, work, pkg_versions)
         run_dir = work / "run"  # must not exist: lerobot-train refuses an existing output_dir
-        flags = train_flags(args, dataset_root=work / "dataset", output_dir=run_dir) + cloud.shm_workers()
+        flags = train_flags(args, dataset_root=dataset_root, output_dir=run_dir) + cloud.shm_workers()
         metrics_path = work / "metrics.jsonl"
         # The child runs `-m model.launch`; make `model` importable even when run from a checkout.
         # Skipped when installed (production): a site-packages copy must not be shadowed.
@@ -180,12 +219,11 @@ def main(argv: list[str] | None = None) -> None:
                             f"packaged step {saved_best}, the lowest eval_loss with a checkpoint")
             if note:
                 logger.info("--checkpoint best: %s", note)
-        packaged = package(run_dir, work / "dataset", out, step)
+        packaged = package(run_dir, dataset_root, out, step)
     (out / METRICS_FILE).write_text(json.dumps(model_metrics(rows)))
     meta = {
         "policy": args.policy, "pretrained": args.pretrained_ref, "flags": flags, **summarize(rows),
-        "episodes": summary.episodes_written, "frames": summary.frames_written,
-        "skipped_sequences": len(summary.skipped), "tasks": sorted(summary.tasks_written),
+        **conversion, "dataset_cache": cache_outcome,
         "device": "cuda" if gpus else "cpu", "gpus": gpus,
         "checkpoint": which, "checkpoint_note": note, "packaged_step": packaged, "best_eval_step": es.best_step,
         "stopped_early": stop_step is not None, "stop_step": stop_step,

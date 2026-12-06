@@ -91,3 +91,14 @@ def test_checkpoint_default_depends_on_the_policy(policy, want):
 def test_explicit_checkpoint_wins_over_the_policy_default():
     assert parse_args(BASE + ["--policy=act", "--checkpoint=last"]).checkpoint == "last"
     assert parse_args(BASE + ["--policy=diffusion", "--checkpoint=best"]).checkpoint == "best"
+
+
+@pytest.mark.parametrize("flag, want", [([], False), (["--no_dataset_cache=true"], True),
+                                        (["--no_dataset_cache=False"], False), (["--no_dataset_cache"], True)])
+def test_no_dataset_cache_takes_viam_key_value_form(flag, want):
+    assert parse_args(BASE + flag).no_dataset_cache is want
+
+
+def test_no_dataset_cache_rejects_other_values(capsys):
+    with pytest.raises(SystemExit):
+        parse_args(BASE + ["--no_dataset_cache=maybe"])
