@@ -8,21 +8,14 @@ import math
 import os
 from pathlib import Path
 
+from viam_training_kit.metrics import METRICS_FILE  # noqa: F401 - re-exported
+from viam_training_kit.metrics import model_metrics as kit_model_metrics
+from viam_training_kit.metrics import number as _num
+
 logger = logging.getLogger("lerobot-training")
 
-METRICS_FILE = "model_metrics.json"  # Viam reads it from the output dir and charts each key
 # Key names verified against MetricsTracker.to_dict() / lerobot_train.py train_metrics at 02655292c.
 CHARTED = ("loss", "eval_loss", "grad_norm", "lr", "epochs", "samples_per_s")
-
-
-def _num(v) -> int | float | None:
-    """Python number for ints/floats and numpy/torch scalars; None for anything else (incl. bool)."""
-    if hasattr(v, "item"):
-        try:
-            v = v.item()
-        except (ValueError, RuntimeError):  # non-scalar array/tensor
-            return None
-    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
 class ViamLogger:
@@ -64,14 +57,7 @@ def read_rows(path: Path) -> list[dict]:
 
 
 def model_metrics(rows: list[dict]) -> dict[str, list[float]]:
-    """Viam drops values that aren't lists, and its JSON parse fails on NaN."""
-    out: dict[str, list[float]] = {}
-    for row in rows:
-        for key in CHARTED:
-            v = _num(row.get(key))
-            if v is not None and math.isfinite(v):
-                out.setdefault(key, []).append(float(v))
-    return out
+    return kit_model_metrics(rows, CHARTED)
 
 
 def _finite(rows: list[dict], mode: str, key: str) -> list[float]:

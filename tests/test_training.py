@@ -225,3 +225,54 @@ def test_vla_smoke_on_gpu(tmp_path, policy, env):
         assert (out / "tokenizer").is_dir() and not (out / "adapter_config.json").exists()
         assert json.loads((out / "config.json").read_text())["dtype"] == "bfloat16"
     assert math.isfinite(json.loads((out / "train_metadata.json").read_text())["final_loss"])
+
+
+def test_main_records_conversion_counts_without_the_cache_off_gcs(monkeypatch, tmp_path):
+    _, meta = run_fake_train(monkeypatch, tmp_path, {"evals": [[1, 1.0]], "saves": [1], "hang": False},
+                             "--checkpoint=last")
+    assert meta["dataset_cache"] == "off"
+    assert (meta["episodes"], meta["frames"], meta["skipped_sequences"], meta["tasks"]) == (1, 1, 0, ["t"])
+
+
+def cached_run(monkeypatch, tmp_path, *flags):
+    """converted_dataset() for a /gcs output dir, with the bucket stubbed out; returns the cache prefix used."""
+    from types import SimpleNamespace
+
+    export = build_export(tmp_path, ["cam"], n_sequences=1)
+    files = [f"--{k}={v}" for k, v in local_files(export).items()]
+    args = parse_args([*files, "--model_output_directory=/gcs/viam-custom-training-org/org/m/v1/ts",
+                       "--arm=follower-arm", "--cameras=cam", *flags])
+    seen = {}
+
+    def fake_fetch(bucket, prefix, dest, build, **kw):
+        seen.update(bucket=bucket, prefix=prefix)
+        dest.mkdir()  # as fetch_or_build does
+        build(dest)
+        return "built"
+
+    def fake_build(a, work, dest):
+        (dest / "dataset").mkdir()
+        (dest / "conversion.json").write_text('{"episodes": 1}')
+
+    monkeypatch.setattr(training.cache, "fetch_or_build", fake_fetch)
+    monkeypatch.setattr(training.gcs, "client", lambda: SimpleNamespace(bucket=lambda name: name))
+    monkeypatch.setattr(training, "build_dataset", fake_build)
+    work = tmp_path / "work"
+    work.mkdir()
+    root, conversion, outcome = training.converted_dataset(args, work, {"viam-sequence-to-lerobot": "1"})
+    assert root == work / "converted" / "dataset" and conversion == {"episodes": 1}
+    return outcome, seen
+
+
+def test_gcs_output_uses_the_org_bucket_cache_keyed_on_conversion_settings(monkeypatch, tmp_path):
+    outcome, seen = cached_run(monkeypatch, tmp_path / "a")
+    assert outcome == "built" and seen["bucket"] == "viam-custom-training-org"
+    assert seen["prefix"].startswith("_cache/lerobot/")
+    _, same = cached_run(monkeypatch, tmp_path / "b", "--workers=8")  # speed only
+    _, other = cached_run(monkeypatch, tmp_path / "c", "--fps=5")
+    assert same["prefix"] == seen["prefix"] != other["prefix"]
+
+
+def test_no_dataset_cache_converts_in_the_job(monkeypatch, tmp_path):
+    outcome, seen = cached_run(monkeypatch, tmp_path, "--no_dataset_cache=true")
+    assert outcome == "off" and seen == {}

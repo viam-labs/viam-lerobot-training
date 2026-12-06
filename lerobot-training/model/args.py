@@ -3,24 +3,17 @@
 from __future__ import annotations
 
 import argparse
-import shlex
 from pathlib import Path
 
-
-def unquote(value: str) -> str:
-    """Viam passes `--args=cameras="'a b'"` values through with the shell quotes still on."""
-    value = value.strip()
-    if len(value) > 1 and value[0] == value[-1] and value[0] in "'\"":
-        value = value[1:-1].strip()
-    return value
+from viam_training_kit.args import shell_words, unquote, words
 
 
-def words(value: str) -> list[str]:
-    return unquote(value).split()
-
-
-def shell_words(value: str) -> list[str]:
-    return shlex.split(unquote(value))
+def truthy(value: str) -> bool:
+    """Viam passes every custom argument as --key=value, so flags take true/false."""
+    v = unquote(value).lower()
+    if v not in ("true", "1", "yes", "false", "0", "no"):
+        raise argparse.ArgumentTypeError(f"expected true or false, got {value!r}")
+    return v in ("true", "1", "yes")
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -41,6 +34,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--image_size", type=int, default=None)
     p.add_argument("--vcodec", default="auto")
     p.add_argument("--workers", type=int, default=None)
+    p.add_argument("--no_dataset_cache", nargs="?", const=True, default=False, type=truthy,
+                   help="convert in this job even if another job with the same data and settings already did")
     p.add_argument("--task", type=unquote, default=None)
     p.add_argument("--policy", type=unquote, default="act", help="curated name or any lerobot policy type")
     p.add_argument("--pretrained", type=unquote, default=None, help="override the curated base checkpoint: a hub id, a local path, or viam:<org_id>/<model>@<version> "

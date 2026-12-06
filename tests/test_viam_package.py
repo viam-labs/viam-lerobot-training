@@ -1,6 +1,7 @@
 import io
 import json
 import tarfile
+import urllib.request
 
 import pytest
 
@@ -96,13 +97,13 @@ def test_main_resolves_before_check_checkpoint(monkeypatch, tmp_path):
 def test_download_sends_the_auth_header(tmp_path, monkeypatch):
     # Package URLs on app.viam.com return 403 without the bearer token.
     url = make_pkg(tmp_path / "p.tar.gz", {"config.json": "{}"})
-    real, sent = vp.urllib.request.urlopen, []
+    real, sent = urllib.request.urlopen, []
 
     def spy(req, timeout=None):
         sent.append(dict(req.header_items()))
         return real(req.full_url, timeout=timeout)
 
-    monkeypatch.setattr(vp.urllib.request, "urlopen", spy)
+    monkeypatch.setattr(urllib.request, "urlopen", spy)
     vp.resolve_pretrained("viam:org/name@4", tmp_path / "dl",
                           url_for=lambda *_: (url, {"Authorization": "Bearer t"}))
     assert sent == [{"Authorization": "Bearer t"}]

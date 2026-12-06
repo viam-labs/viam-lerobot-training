@@ -61,6 +61,7 @@ policy that follows whichever instruction it is given; ACT and diffusion ignore 
 | `image_size` | unset | downscale the longest image side. `224` makes jobs much faster |
 | `vcodec` | `auto` | `auto` uses the first hardware encoder that works on the machine, else software |
 | `workers` | half the cores with `image_size` | conversion processes; otherwise the converter's choice |
+| `no_dataset_cache` | `false` | `true` converts in this job even when another job already converted the same data with the same settings (see [Sweeps](#sweeps-convert-once)) |
 | `task` | unset | instruction for sequences without a `cmd:` or `task:` tag |
 | `policy` | `act` | a curated name (below) or any LeRobot policy type |
 | `pretrained` | the curated base | checkpoint to fine-tune (Hugging Face id, directory, or `viam:<org_id>/<model>@<version>`); the job downloads it |
@@ -182,6 +183,17 @@ viam train logs --job-id=<job-id>
 Re-uploading the script? Bump `--version` on upload and submit together. `--module-resource` needs
 `--framework=registry`, which deploys the trained model together with the policy module.
 Run the job in the dataset's org: reading another org's images fails with `OSError: [Errno 5]` on `/gcs/...`.
+
+### Sweeps: convert once
+
+Jobs on the same dataset with the same conversion settings (`arm`, `cameras`, `grippers`, the `gripper_*` values,
+`action_space`, `action_source`, `fps`, `image_size`, `task`, `vcodec`) share one conversion. The first job to start
+converts and stores the LeRobot dataset under `_cache/lerobot/<key>/` in the org's `viam-custom-training-<org>` bucket;
+the others download it instead of copying images and converting again. So a sweep over `policy`, `steps`,
+`batch_size` and other training arguments converts once. The key is computed from the data the job was given,
+so new data in the dataset gets a new conversion. `train_metadata.json` records `dataset_cache`: `hit`, `built`,
+`local` (gave up waiting and converted without publishing) or `off`. The cache uses
+[viam-training-kit](https://github.com/viam-devrel/viam-training-kit), and nothing removes old entries yet.
 
 ### Outputs
 
