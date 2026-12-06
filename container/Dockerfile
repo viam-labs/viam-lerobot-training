@@ -36,7 +36,7 @@ RUN test -n "$CONVERTER_REF" \
         "nvidia-npp-cu12==12.3.3.*" \
         "viam-sequence-to-lerobot @ git+https://github.com/viam-labs/viam-sequence-to-lerobot@${CONVERTER_REF}" \
         "google-cloud-storage>=2.14" \
-        "viam-training-kit @ git+https://github.com/viam-devrel/viam-training-kit@126fbecb9aeff614f055c25901c7bb7172eb2966" \
+        "viam-training-kit @ git+https://github.com/viam-devrel/viam-training-kit@v0.1.0" \
         pytest
 
 # ACT's ResNet18 backbone weights, so jobs don't download them on GPU time.
