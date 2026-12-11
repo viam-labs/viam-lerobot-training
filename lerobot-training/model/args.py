@@ -27,8 +27,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="model.training", allow_abbrev=False)
     for name in ("binary_data_file", "tabular_data_file", "sequences_file", "model_output_directory"):
         p.add_argument(f"--{name}", type=Path, required=True)
-    p.add_argument("--arm", type=unquote, required=True, help="the one follower arm component")
-    p.add_argument("--grippers", type=words, default=[], help="zero or one gripper captured with DoCommand")
+    p.add_argument("--arms", "--arm", dest="arms", type=words, required=True,
+                   help="follower arm components, space-separated; concatenated in order")
+    p.add_argument("--grippers", type=words, default=[],
+                   help="grippers captured with DoCommand: none, or one per arm in the same order")
     p.add_argument("--gripper_key", default="position")
     p.add_argument("--gripper_open", type=float, default=None,
                    help="the gripper's raw reading fully open; with --gripper_closed, normalizes it to 0 = open, 1 = closed")
@@ -64,10 +66,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         a.checkpoint = "best" if a.policy == "act" else "last"
     if a.early_stop_patience < 0:
         p.error("--early_stop_patience must be >= 0 (0 turns early stopping off)")
-    if " " in a.arm or not a.arm:
-        p.error("--arm takes exactly one arm: this controller drives one arm")
-    if len(a.grippers) > 1:
-        p.error("--grippers takes at most one gripper")
+    if not a.arms:
+        p.error("--arms must name at least one arm")
+    if len(set(a.arms)) != len(a.arms):
+        p.error(f"--arms must be distinct: {a.arms}")
+    if a.grippers and len(a.grippers) != len(a.arms):
+        p.error(f"--grippers takes one per arm: got {len(a.grippers)} for {len(a.arms)} arms")
     if (a.gripper_open is None) != (a.gripper_closed is None):
         p.error("--gripper_open and --gripper_closed go together: give both or neither")
     if a.gripper_open is not None:
@@ -77,8 +81,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             p.error("--gripper_open/--gripper_closed need --grippers")
     if not a.cameras:
         p.error("--cameras must name at least one camera")
-    if a.action_source == a.arm:
-        p.error("--action_source must differ from --arm (use next_state for the follower's next pose)")
+    if a.action_source in a.arms:
+        p.error("--action_source must differ from the arms (use next_state for the follower's next pose)")
+    if a.action_source != "next_state" and len(a.arms) > 1:
+        p.error("--action_source: a leader drives one arm; use next_state with several")
     if a.action_source != "next_state" and a.grippers:
         p.error("--action_source: leader actions are arm-only; use next_state with a gripper")
     if a.action_space == "ee" and a.action_source != "next_state":

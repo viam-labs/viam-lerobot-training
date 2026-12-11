@@ -8,7 +8,7 @@ BASE = ["--binary_data_file=b", "--tabular_data_file=t", "--sequences_file=s",
 
 def test_defaults():
     a = parse_args(BASE)
-    assert a.arm == "xarm" and a.cameras == ["a", "b"] and a.grippers == []
+    assert a.arms == ["xarm"] and a.cameras == ["a", "b"] and a.grippers == []
     assert a.policy == "act" and a.extra == [] and a.fps == 10
     assert a.pretrained is None and a.steps is None and a.batch_size is None
     assert a.action_space == "joints"
@@ -41,8 +41,7 @@ def test_ee_action_space_is_accepted():
 
 
 @pytest.mark.parametrize("bad, msg", [
-    (["--arm='l r'"], "one arm"),
-    (["--grippers='g1 g2'"], "at most one gripper"),
+    (["--grippers='g1 g2'"], "one per arm"),
     (["--action_source=xarm"], "must differ"),
     (["--action_source=leader", "--grippers=g"], "arm-only"),
     (["--action_space=ee", "--action_source=leader"], "next_state"),
@@ -58,7 +57,7 @@ def test_bad_args_exit_2(bad, msg, capsys):
 
 def test_quotes_survive_and_padding_is_stripped():
     assert parse_args(BASE + ["--task='say \"hi\"'"]).task == 'say "hi"'
-    assert parse_args(BASE[:-2] + ["--arm=' xarm '", "--cameras=a"]).arm == "xarm"
+    assert parse_args(BASE[:-2] + ["--arm=' xarm '", "--cameras=a"]).arms == ["xarm"]
     a = parse_args(BASE + ["--extra='--policy.foo=\"a b\" --steps=2'"])
     assert a.extra == ["--policy.foo=a b", "--steps=2"]
 
@@ -91,3 +90,19 @@ def test_checkpoint_default_depends_on_the_policy(policy, want):
 def test_explicit_checkpoint_wins_over_the_policy_default():
     assert parse_args(BASE + ["--policy=act", "--checkpoint=last"]).checkpoint == "last"
     assert parse_args(BASE + ["--policy=diffusion", "--checkpoint=best"]).checkpoint == "best"
+
+
+def test_arms_take_several_with_a_gripper_each():
+    a = parse_args(BASE[:-2] + ["--arms='left-arm right-arm'", "--grippers='lg rg'", "--cameras=a"])
+    assert a.arms == ["left-arm", "right-arm"] and a.grippers == ["lg", "rg"]
+
+
+@pytest.mark.parametrize("bad, msg", [
+    (["--arms='l r'", "--action_source=leader"], "one arm"),
+    (["--arms=''"], "at least one arm"),
+    (["--arms='l l'"], "distinct"),
+])
+def test_bad_arms_exit_2(bad, msg, capsys):
+    with pytest.raises(SystemExit) as e:
+        parse_args(BASE[:-2] + ["--cameras=a"] + bad)
+    assert e.value.code == 2 and msg in capsys.readouterr().err
