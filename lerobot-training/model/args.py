@@ -68,8 +68,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         p.error("--early_stop_patience must be >= 0 (0 turns early stopping off)")
     if not a.arms:
         p.error("--arms must name at least one arm")
-    if len(set(a.arms)) != len(a.arms):
-        p.error(f"--arms must be distinct: {a.arms}")
+    names = [*a.cameras, *a.arms, *a.grippers]
+    if len(set(names)) != len(names):
+        p.error(f"camera, arm and gripper names must be distinct: {names}")
     if a.grippers and len(a.grippers) != len(a.arms):
         p.error(f"--grippers takes one per arm: got {len(a.grippers)} for {len(a.arms)} arms")
     if (a.gripper_open is None) != (a.gripper_closed is None):

@@ -184,6 +184,17 @@ def test_gripper_normalization_reaches_the_real_converter(monkeypatch, tmp_path)
         np.testing.assert_allclose(rows[:, -1], 1 - rows[:, 0] / 100, atol=1e-6, err_msg=column)
 
 
+def test_convert_passes_every_arm(monkeypatch, tmp_path):
+    import viam_sequence_to_lerobot.convert as conv
+
+    seen = []
+    monkeypatch.setattr(conv, "convert", seen.append)
+    args = parse_args(["--binary_data_file=b", "--tabular_data_file=t", "--sequences_file=s",
+                       "--model_output_directory=o", "--arms='l r'", "--cameras=c"])
+    training.convert(args, tmp_path / "export", tmp_path / "ds")
+    assert seen[0].arm_components == ("l", "r")
+
+
 @pytest.mark.lerobot
 def test_end_to_end_act(tmp_path):
     export = build_export(tmp_path, ["cam"], n_sequences=5)
