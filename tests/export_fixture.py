@@ -35,7 +35,7 @@ def _row(table: dict, seq: str, ts: datetime, component: str, method: str, **dat
 def build_export(root: Path, cameras: list[str], *, n_sequences=2, gripper=None, leader=False,
                  absolute=False, tasks=None) -> Path:
     """Write an n-sequence Viam export (follower arm, 10 Hz; optional leader arm and DoCommand
-    gripper) under root/export and return that dir. tasks: one task per sequence, default all alike."""
+    gripper, or a list of them) under root/export and return that dir. tasks: one task per sequence, default all alike."""
     export = root / "export"
     seqs = [f"seq-{i}" for i in range(n_sequences)]
     starts = [BASE + timedelta(minutes=i) for i in range(n_sequences)]
@@ -62,9 +62,9 @@ def build_export(root: Path, cameras: list[str], *, n_sequences=2, gripper=None,
             for arm, offset in arms:
                 payload = json.dumps({"positions": {"values": [tick + offset + j for j in range(N_JOINTS)]}})
                 _row(tabular, seq, ts + timedelta(milliseconds=2), arm, "JointPositions", payload=payload)
-            if gripper:
+            for g in [gripper] if isinstance(gripper, str) else gripper or []:
                 payload = json.dumps({"docommand_output": {"position": float(tick)}})
-                _row(tabular, seq, ts + timedelta(milliseconds=3), gripper, "DoCommand", payload=payload)
+                _row(tabular, seq, ts + timedelta(milliseconds=3), g, "DoCommand", payload=payload)
     pq.write_table(pa.table(sequences), export / "sequences.parquet")
     pq.write_table(pa.table(dict(tabular)), export / "tabular_data.parquet")
     pq.write_table(pa.table(dict(binary)), export / "binary_data.parquet")
