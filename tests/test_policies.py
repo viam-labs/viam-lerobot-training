@@ -43,8 +43,8 @@ def test_pretrained_replaces_the_curated_base_whichever_flag_it_uses():
 
 
 def test_uncurated_pretrained_adds_pretrained_path_and_keeps_type():
-    f = train_flags(args(policy="xvla", pretrained="me/x"), dataset_root="/d", output_dir="/o")
-    assert flag(f, "--policy.type") == "xvla"
+    f = train_flags(args(policy="evo1", pretrained="me/x"), dataset_root="/d", output_dir="/o")
+    assert flag(f, "--policy.type") == "evo1"
     assert flag(f, "--policy.pretrained_path") == "me/x"
     assert flag(f, "--policy.path") is None
 
@@ -64,8 +64,8 @@ def test_bare_extra_flag_stays_bare():
 
 
 def test_uncurated_type_passes_through():
-    f = train_flags(args(policy="xvla"), dataset_root="/d", output_dir="/o")
-    assert flag(f, "--policy.type") == "xvla"
+    f = train_flags(args(policy="evo1"), dataset_root="/d", output_dir="/o")
+    assert flag(f, "--policy.type") == "evo1"
 
 
 def test_cosmos3_entries_follow_lerobot_docs():
@@ -128,7 +128,34 @@ def test_every_flag_parses_with_lerobots_config(policy):
 
         assert cfg.policy.dtype == torch.bfloat16
         assert not cfg.policy.tune_llm and not cfg.policy.tune_visual and cfg.steps == 20000
-    assert cfg.dataset.eval_split == 0.1 and cfg.eval_steps == cfg.save_freq == (5000 if policy in ("pi0", "cosmos3", "cosmos3_edge", "groot") else 1000)
+    if policy == "xvla":
+        import torch
+        from lerobot.configs.types import NormalizationMode as N
+        from model.policies import XVLA_FLORENCE_CONFIG
+
+        x = cfg.policy
+        assert x.florence_config == XVLA_FLORENCE_CONFIG and x.get_florence_config().vision_config.projection_dim == 1024
+        assert x.dtype == torch.bfloat16 and x.action_mode == "auto" and x.resize_imgs_with_padding == (224, 224)
+        assert x.normalization_mapping == {"VISUAL": N.IDENTITY, "STATE": N.MEAN_STD, "ACTION": N.MEAN_STD}
+        assert (x.max_state_dim, x.tokenizer_max_length, x.chunk_size, cfg.steps) == (20, 64, 30, 20000)
+    assert cfg.dataset.eval_split == 0.1 and cfg.eval_steps == cfg.save_freq == (5000 if policy in ("pi0", "cosmos3", "cosmos3_edge", "groot", "xvla") else 1000)
+
+
+def test_xvla_recipe():
+    """Class defaults differ from lerobot/xvla-base's config.json: the base's architecture fields are pinned."""
+    import json
+
+    x = CURATED["xvla"]
+    assert (x["--policy.type"], x["--policy.pretrained_path"]) == ("xvla", "lerobot/xvla-base")
+    assert x["--policy.action_mode"] == "auto" and x["--policy.dtype"] == "bfloat16"
+    florence = json.loads(x["--policy.florence_config"])
+    assert florence["vision_config"]["dim_embed"] == [256, 512, 1024, 2048]
+    assert florence["text_config"]["d_model"] == 1024 and florence["text_config"]["encoder_layers"] == 12
+    assert json.loads(x["--policy.resize_imgs_with_padding"]) == [224, 224]
+    assert x["--policy.max_state_dim"] == "20" and x["--policy.num_image_views"] == "3"
+    assert json.loads(x["--policy.normalization_mapping"]) == {"VISUAL": "IDENTITY", "STATE": "MEAN_STD",
+                                                               "ACTION": "MEAN_STD"}
+    assert int(x["--policy.n_action_steps"]) <= int(x["--policy.chunk_size"])
 
 
 def test_save_freq_follows_eval_steps_for_best():
@@ -152,7 +179,7 @@ def test_explicit_save_freq_is_kept_and_warned_when_evals_lack_a_save(caplog):
     assert "not a multiple" not in caplog.text
 
 
-@pytest.mark.parametrize("policy, steps", [("pi0", "5000"), ("cosmos3", "5000"), ("cosmos3_edge", "5000"), ("groot", "5000"),
+@pytest.mark.parametrize("policy, steps", [("pi0", "5000"), ("cosmos3", "5000"), ("cosmos3_edge", "5000"), ("groot", "5000"), ("xvla", "5000"),
                                            ("pi05", "1000"), ("act", "1000")])
 def test_full_finetunes_eval_and_save_less_often(policy, steps):
     f = train_flags(args(policy=policy), dataset_root="/d", output_dir="/o")

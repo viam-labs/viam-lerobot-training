@@ -230,6 +230,7 @@ def test_convert_passes_every_arm(monkeypatch, tmp_path):
     ([], {"image_size": None, "image_pad": False}),
     (["--policy=groot"], {"image_size": 224, "image_pad": True}),
     (["--policy=groot", "--image_size=256"], {"image_size": 256, "image_pad": True}),
+    (["--policy=xvla"], {"image_size": None, "image_pad": False}),  # X-VLA pads inside the model
 ])
 def test_groot_pads_every_camera_to_one_square(monkeypatch, tmp_path, extra, expected):
     import viam_sequence_to_lerobot.convert as conv
