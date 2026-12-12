@@ -74,8 +74,16 @@ def convert(args: argparse.Namespace, export_dir: Path, dataset_root: Path):
         grippers=tuple(args.grippers), gripper_key=args.gripper_key,
         action_space=args.action_space,
         action_arm=None if args.action_source == "next_state" else args.action_source,
-        fps=args.fps, image_size=args.image_size, vcodec=args.vcodec, workers=args.workers,
+        fps=args.fps, vcodec=args.vcodec, workers=args.workers, **image_args(args),
     ))
+
+
+def image_args(args: argparse.Namespace) -> dict:
+    """GR00T stacks its cameras into one array, so every camera must share one shape: pad each to
+    image_size x image_size (224 unless set). Deploy it with the controller's image_fit "pad"."""
+    if args.policy != "groot":
+        return {"image_size": args.image_size}
+    return {"image_size": args.image_size or 224, "image_pad": True}
 
 
 def checkpoint_config(base: str) -> dict:

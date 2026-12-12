@@ -226,6 +226,22 @@ def test_convert_passes_every_arm(monkeypatch, tmp_path):
     assert seen[0].arm_components == ("l", "r")
 
 
+@pytest.mark.parametrize("extra, expected", [
+    ([], {"image_size": None, "image_pad": False}),
+    (["--policy=groot"], {"image_size": 224, "image_pad": True}),
+    (["--policy=groot", "--image_size=256"], {"image_size": 256, "image_pad": True}),
+])
+def test_groot_pads_every_camera_to_one_square(monkeypatch, tmp_path, extra, expected):
+    import viam_sequence_to_lerobot.convert as conv
+
+    seen = []
+    monkeypatch.setattr(conv, "convert", seen.append)
+    args = parse_args(["--binary_data_file=b", "--tabular_data_file=t", "--sequences_file=s",
+                       "--model_output_directory=o", "--arms=a", "--cameras=c", *extra])
+    training.convert(args, tmp_path / "export", tmp_path / "ds")
+    assert {k: getattr(seen[0], k) for k in expected} == expected
+
+
 @pytest.mark.lerobot
 def test_end_to_end_act(tmp_path):
     export = build_export(tmp_path, ["cam"], n_sequences=5)
