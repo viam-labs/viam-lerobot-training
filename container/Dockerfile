@@ -31,7 +31,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # torchcodec release that matches torch 2.11.
 RUN test -n "$CONVERTER_REF" \
     && pip install --extra-index-url https://download.pytorch.org/whl/cu128 \
-        "lerobot[training,peft,smolvla,pi,cosmos3] @ git+https://github.com/huggingface/lerobot@${LEROBOT_REF}" \
+        "lerobot[training,peft,smolvla,pi,cosmos3,groot] @ git+https://github.com/huggingface/lerobot@${LEROBOT_REF}" \
         torch==2.11.0 torchvision==0.26.0 torchcodec==0.11.1 \
         "nvidia-npp-cu12==12.3.3.*" \
         "viam-sequence-to-lerobot @ git+https://github.com/viam-labs/viam-sequence-to-lerobot@${CONVERTER_REF}" \
@@ -73,5 +73,17 @@ RUN python3 -c "from transformers import AutoTokenizer; \
 [AutoTokenizer.from_pretrained(r) for r in ('nvidia/Cosmos3-Nano', 'nvidia/Cosmos3-Edge')]" \
     && HF_HUB_OFFLINE=1 python3 -c "from transformers import AutoTokenizer; \
 [AutoTokenizer.from_pretrained(r) for r in ('nvidia/Cosmos3-Nano', 'nvidia/Cosmos3-Edge')]" \
+    && find /opt/hf ! -perm -a+rw -exec chmod a+rwX {} +
+# GR00T N1.7 builds from nvidia/GR00T-N1.7-3B (weights, statistics, processor config; not gated) and
+# loads its tokenizer and image/video processors from nvidia/Cosmos-Reason2-2B, which is gated. The
+# backbone itself is built from a config in LeRobot, so only Cosmos-Reason2's processor files are
+# cached, not its weights. The reload runs offline and without a token, as a job does.
+RUN python3 -c "from huggingface_hub import snapshot_download; snapshot_download('nvidia/GR00T-N1.7-3B')" \
+    && find /opt/hf ! -perm -a+rw -exec chmod a+rwX {} +
+RUN --mount=type=secret,id=hf_token,required=true \
+    HF_TOKEN="$(cat /run/secrets/hf_token)" python3 -c "from huggingface_hub import snapshot_download; \
+snapshot_download('nvidia/Cosmos-Reason2-2B', allow_patterns=['*.json', '*.txt', '*.jinja'])"
+RUN HF_HUB_OFFLINE=1 python3 -c "from lerobot.policies.groot.processor_groot import _build_n1_7_processor; \
+_build_n1_7_processor()" \
     && find /opt/hf ! -perm -a+rw -exec chmod a+rwX {} +
 COPY container/GEMMA_TERMS.txt /opt/licenses/GEMMA_TERMS.txt

@@ -122,7 +122,10 @@ def test_every_flag_parses_with_lerobots_config(policy):
         from lerobot.configs.types import NormalizationMode as N
         assert cfg.policy.normalization_mapping == {"VISUAL": N.IDENTITY, "STATE": N.QUANTILES, "ACTION": N.QUANTILES}
         assert cfg.policy.use_state and cfg.peft.lora_alpha == 32 and cfg.policy.chunk_size == 16
-    assert cfg.dataset.eval_split == 0.1 and cfg.eval_steps == cfg.save_freq == (5000 if policy in ("pi0", "cosmos3", "cosmos3_edge") else 1000)
+    if policy == "groot":
+        assert cfg.policy.base_model_path == "nvidia/GR00T-N1.7-3B" and cfg.policy.chunk_size == 16
+        assert not cfg.policy.tune_llm and not cfg.policy.tune_visual and cfg.steps == 20000
+    assert cfg.dataset.eval_split == 0.1 and cfg.eval_steps == cfg.save_freq == (5000 if policy in ("pi0", "cosmos3", "cosmos3_edge", "groot") else 1000)
 
 
 def test_save_freq_follows_eval_steps_for_best():
@@ -146,7 +149,7 @@ def test_explicit_save_freq_is_kept_and_warned_when_evals_lack_a_save(caplog):
     assert "not a multiple" not in caplog.text
 
 
-@pytest.mark.parametrize("policy, steps", [("pi0", "5000"), ("cosmos3", "5000"), ("cosmos3_edge", "5000"),
+@pytest.mark.parametrize("policy, steps", [("pi0", "5000"), ("cosmos3", "5000"), ("cosmos3_edge", "5000"), ("groot", "5000"),
                                            ("pi05", "1000"), ("act", "1000")])
 def test_full_finetunes_eval_and_save_less_often(policy, steps):
     f = train_flags(args(policy=policy), dataset_root="/d", output_dir="/o")

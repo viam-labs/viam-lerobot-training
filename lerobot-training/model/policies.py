@@ -97,12 +97,23 @@ CURATED: dict[str, dict[str, str]] = {
         "--policy.chunk_size": "16",
         "--policy.n_action_steps": "16",
     },
+    # GR00T N1.7: the base (nvidia/GR00T-N1.7-3B) is --policy.base_model_path, which defaults to it, not
+    # pretrained_path (a raw NVIDIA checkpoint has no LeRobot `type`). LeRobot's defaults freeze the LLM and
+    # vision tower and tune projector + action head, the Isaac-GR00T fine-tune recipe. GR00T normalizes
+    # state/action itself (q01/q99 per embodiment). Native horizon 40 (4 s at 10 Hz); chunk_size crops it.
+    "groot": {
+        "--policy.type": "groot",
+        "--policy.chunk_size": "16",
+        "--policy.n_action_steps": "16",
+        "--steps": "20000",
+        "--eval_steps": "5000",  # full fine-tune of a 3B model: see pi0
+    },
 }
 
 COSMOS3 = ("cosmos3", "cosmos3_edge")
 
 # Denoising / flow-matching losses: sampled at random noise levels, a weak model-selection signal.
-GENERATIVE = {"diffusion", "smolvla", "pi0", "pi05", "cosmos3", "cosmos3_edge"}
+GENERATIVE = {"diffusion", "smolvla", "pi0", "pi05", "cosmos3", "cosmos3_edge", "groot"}
 
 BASE_FLAGS = ("--policy.path", "--policy.pretrained_path")
 

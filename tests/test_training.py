@@ -252,7 +252,7 @@ def test_end_to_end_act(tmp_path):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("policy, env", [("smolvla", "LEROBOT_TEST_SMOLVLA"), ("cosmos3_edge", "LEROBOT_TEST_COSMOS3"),
-                                         ("pi05", "LEROBOT_TEST_PI05")])
+                                         ("pi05", "LEROBOT_TEST_PI05"), ("groot", "LEROBOT_TEST_GROOT")])
 def test_vla_smoke_on_gpu(tmp_path, policy, env):
     if not os.environ.get(env):
         pytest.skip(f"set {env}=1 (needs a CUDA GPU and a large checkpoint download)")
