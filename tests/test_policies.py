@@ -124,6 +124,9 @@ def test_every_flag_parses_with_lerobots_config(policy):
         assert cfg.policy.use_state and cfg.peft.lora_alpha == 32 and cfg.policy.chunk_size == 16
     if policy == "groot":
         assert cfg.policy.base_model_path == "nvidia/GR00T-N1.7-3B" and cfg.policy.chunk_size == 16
+        import torch
+
+        assert cfg.policy.dtype == torch.bfloat16
         assert not cfg.policy.tune_llm and not cfg.policy.tune_visual and cfg.steps == 20000
     assert cfg.dataset.eval_split == 0.1 and cfg.eval_steps == cfg.save_freq == (5000 if policy in ("pi0", "cosmos3", "cosmos3_edge", "groot") else 1000)
 

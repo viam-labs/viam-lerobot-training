@@ -105,6 +105,9 @@ CURATED: dict[str, dict[str, str]] = {
         "--policy.type": "groot",
         "--policy.chunk_size": "16",
         "--policy.n_action_steps": "16",
+        # The default keeps all 3B parameters in float32 (the native recipe, for 80 GB GPUs): the first
+        # optimizer step then OOMs a 40 GB A100 at 37 GB. bfloat16 parameters halve weights, grads and Adam state.
+        "--policy.dtype": "bfloat16",
         "--steps": "20000",
         "--eval_steps": "5000",  # full fine-tune of a 3B model: see pi0
     },
