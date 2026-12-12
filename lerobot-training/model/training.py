@@ -119,6 +119,10 @@ def check_checkpoint(args: argparse.Namespace) -> None:
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
+    if args.policy == "groot":
+        # The container caches all GR00T needs (base model, Cosmos-Reason2 processor files). Online, the
+        # processor asks the gated Cosmos-Reason2 repo for optional files it lacks and jobs have no token.
+        os.environ["HF_HUB_OFFLINE"] = "1"
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # a cancelled job unwinds through the child cleanup
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     faulthandler.enable()

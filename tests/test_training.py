@@ -242,6 +242,25 @@ def test_groot_pads_every_camera_to_one_square(monkeypatch, tmp_path, extra, exp
     assert {k: getattr(seen[0], k) for k in expected} == expected
 
 
+class _Stop(Exception):
+    pass
+
+
+@pytest.mark.parametrize("policy, offline", [("act", False), ("groot", True)])
+def test_groot_runs_hugging_face_offline(monkeypatch, policy, offline):
+    monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
+    monkeypatch.setattr(training.signal, "signal", lambda *a: None)
+
+    def stop(**kw):
+        raise _Stop
+
+    monkeypatch.setattr(training.logging, "basicConfig", stop)  # the step right after the env is set
+    with pytest.raises(_Stop):
+        training.main(["--binary_data_file=b", "--tabular_data_file=t", "--sequences_file=s",
+                       "--model_output_directory=o", "--arms=a", "--cameras=c", f"--policy={policy}"])
+    assert (os.environ.get("HF_HUB_OFFLINE") == "1") is offline
+
+
 @pytest.mark.lerobot
 def test_end_to_end_act(tmp_path):
     export = build_export(tmp_path, ["cam"], n_sequences=5)
