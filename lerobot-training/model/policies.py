@@ -136,6 +136,16 @@ CURATED: dict[str, dict[str, str]] = {
     # DDP, over a 40 GB A100; bfloat16 parameters fit (~25 GB), at the cost of rounding away the
     # smallest updates.
     "cosmos3_edge_full": {**_COSMOS3_EDGE, "--policy.dtype": "bfloat16"},
+    # The same full fine-tune with float32 master weights (the native recipe): FSDP2 shards weights, grads
+    # and Adam state over the job's 2 GPUs (~27 GB each), bf16 compute and reduction. FSDP replaces
+    # --accelerator.mixed_precision (cosmos3.mdx). dp_shard must equal the GPU count.
+    "cosmos3_edge_full_fp32": {
+        **{k: v for k, v in _COSMOS3_EDGE.items() if k != "--accelerator.mixed_precision"},
+        "--parallelism.dp_shard": "2",
+        "--accelerator.fsdp.mixed_precision_policy.param_dtype": "bfloat16",
+        "--accelerator.fsdp.mixed_precision_policy.reduce_dtype": "bfloat16",
+        "--accelerator.fsdp.mixed_precision_policy.cast_forward_inputs": "false",
+    },
     # GR00T N1.7: the base (nvidia/GR00T-N1.7-3B) is --policy.base_model_path, which defaults to it, not
     # pretrained_path (a raw NVIDIA checkpoint has no LeRobot `type`). LeRobot's defaults freeze the LLM and
     # vision tower and tune projector + action head, the Isaac-GR00T fine-tune recipe. GR00T normalizes
@@ -181,10 +191,10 @@ CURATED: dict[str, dict[str, str]] = {
     },
 }
 
-COSMOS3 = ("cosmos3", "cosmos3_edge", "cosmos3_edge_full")
+COSMOS3 = ("cosmos3", "cosmos3_edge", "cosmos3_edge_full", "cosmos3_edge_full_fp32")
 
 # Denoising / flow-matching losses: sampled at random noise levels, a weak model-selection signal.
-GENERATIVE = {"diffusion", "smolvla", "pi0", "pi05", "cosmos3", "cosmos3_edge", "cosmos3_edge_full", "groot", "xvla"}
+GENERATIVE = {"diffusion", "smolvla", "pi0", "pi05", "cosmos3", "cosmos3_edge", "cosmos3_edge_full", "cosmos3_edge_full_fp32", "groot", "xvla"}
 
 BASE_FLAGS = ("--policy.path", "--policy.pretrained_path")
 
