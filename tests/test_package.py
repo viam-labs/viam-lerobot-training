@@ -71,6 +71,23 @@ def test_peft_checkpoint_is_merged(tmp_path, monkeypatch):
     assert not (out / "adapter_model.safetensors").exists()
 
 
+def test_ema_run_packages_the_ema_weights(tmp_path, monkeypatch):
+    run, ds = make_run(tmp_path)
+    ema = run / "checkpoints" / "000004" / "pretrained_model_ema"; ema.mkdir()
+    (ema / "config.json").write_text(json.dumps({"type": "act"})); (ema / "model.safetensors").write_bytes(b"ema")
+    out = tmp_path / "out"; out.mkdir()
+    package(run, ds, out)
+    assert (out / "model.safetensors").read_bytes() == b"ema"
+    run2, ds2 = make_run(tmp_path / "p", peft=True)  # a PEFT run merges the EMA adapter
+    ema2 = run2 / "checkpoints" / "000004" / "pretrained_model_ema"; ema2.mkdir()
+    (ema2 / "adapter_config.json").write_text("{}")
+    merged = []
+    monkeypatch.setattr("model.package.merge_adapter", lambda src, dst: merged.append(src))
+    out2 = tmp_path / "out2"; out2.mkdir()
+    package(run2, ds2, out2)
+    assert merged == [ema2]
+
+
 def test_missing_last_checkpoint_fails_clearly(tmp_path):
     run, ds = make_run(tmp_path)
     (run / "checkpoints" / "last").unlink()

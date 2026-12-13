@@ -23,7 +23,10 @@ def package(run_dir: Path, dataset_root: Path, out: Path, step: int | None = Non
             raise SystemExit(f"{run_dir}: no checkpoint saved at step {step} (checkpoints/{step:06d})")
     # `last` is a symlink to the final NNNNNN/; resolve it so nothing in the model version is a link.
     src = src.resolve()
-    pretrained = src / "pretrained_model"
+    # An --ema.type run saves the averaged weights beside the raw ones; they are the ones to deploy.
+    pretrained = src / "pretrained_model_ema"
+    if not pretrained.is_dir():
+        pretrained = src / "pretrained_model"
     if (pretrained / "adapter_config.json").exists():
         merge_adapter(pretrained, out)
     else:
