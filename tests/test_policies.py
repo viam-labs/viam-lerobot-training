@@ -107,6 +107,9 @@ def test_pi05_and_edge_recipes():
     e = CURATED["cosmos3_edge"]
     assert e["--peft.method_type"] == "LORA" and e["--policy.use_state"] == "true"
     assert int(e["--policy.chunk_size"]) % 4 == 0 and e["--policy.n_action_steps"] == e["--policy.chunk_size"]
+    f = CURATED["cosmos3_edge_full"]  # the same recipe without LoRA, in bfloat16 to fit 40 GB
+    assert not any(k.startswith("--peft.") for k in f) and "--policy.optimizer_lr" not in f
+    assert f["--policy.dtype"] == "bfloat16" and f["--policy.use_state"] == e["--policy.use_state"]
 
 
 @pytest.mark.lerobot
@@ -138,7 +141,7 @@ def test_every_flag_parses_with_lerobots_config(policy):
         assert x.dtype == torch.bfloat16 and x.action_mode == "auto" and x.resize_imgs_with_padding == (224, 224)
         assert x.normalization_mapping == {"VISUAL": N.IDENTITY, "STATE": N.MEAN_STD, "ACTION": N.MEAN_STD}
         assert (x.max_state_dim, x.tokenizer_max_length, x.chunk_size, cfg.steps) == (20, 64, 30, 20000)
-    assert cfg.dataset.eval_split == 0.1 and cfg.eval_steps == cfg.save_freq == (5000 if policy in ("pi0", "cosmos3", "cosmos3_edge", "groot", "xvla") else 1000)
+    assert cfg.dataset.eval_split == 0.1 and cfg.eval_steps == cfg.save_freq == (5000 if policy in ("pi0", "cosmos3", "cosmos3_edge", "cosmos3_edge_full", "groot", "xvla") else 1000)
 
 
 def test_xvla_recipe():

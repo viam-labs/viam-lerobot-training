@@ -33,6 +33,17 @@ _COSMOS3 = {
     "--eval_steps": "5000",  # full fine-tune: see pi0
 }
 
+_COSMOS3_EDGE = {
+    "--policy.type": "cosmos3_edge",
+    "--policy.pretrained_path": "lerobot/Cosmos3-Edge",
+    **_COSMOS3,
+    "--policy.use_state": "true",
+    "--policy.normalization_mapping": '{"VISUAL":"IDENTITY","STATE":"QUANTILES","ACTION":"QUANTILES"}',
+    "--policy.num_inference_steps": "10",
+    "--policy.chunk_size": "16",
+    "--policy.n_action_steps": "16",
+}
+
 # lerobot/xvla-base's florence_config, verbatim. XVLAConfig defaults it to {}, which cannot build the Florence-2
 # backbone at all; pretrained_path starts from class defaults, so the xvla preset passes this as a JSON flag.
 XVLA_FLORENCE_CONFIG = {
@@ -110,23 +121,21 @@ CURATED: dict[str, dict[str, str]] = {
     # use_state is off by default, so an absolute-pose policy would never see the state. A dict flag
     # replaces the whole default mapping, so all three keys are given (VISUAL/ACTION as the defaults).
     # chunk_size must be a multiple of the VAE temporal compression (4).
-    # Doc recipe items not adopted: EMA (--ema.type=power --ema.sigma_rel=0.1: packaging would need to
-    # package pretrained_model_ema/) and --tf32=false.
+    # Doc recipe items not adopted by default: EMA (--ema.type=power --ema.sigma_rel=0.1 via extra;
+    # package() then ships pretrained_model_ema/) and --tf32=false.
     "cosmos3_edge": {
-        "--policy.type": "cosmos3_edge",
-        "--policy.pretrained_path": "lerobot/Cosmos3-Edge",
-        **_COSMOS3,
+        **_COSMOS3_EDGE,
         "--peft.method_type": "LORA",
         "--peft.r": "16",
         "--peft.lora_alpha": "32",
         "--policy.optimizer_lr": "5e-4",
         "--policy.optimizer_weight_decay": "0",
-        "--policy.use_state": "true",
-        "--policy.normalization_mapping": '{"VISUAL":"IDENTITY","STATE":"QUANTILES","ACTION":"QUANTILES"}',
-        "--policy.num_inference_steps": "10",
-        "--policy.chunk_size": "16",
-        "--policy.n_action_steps": "16",
     },
+    # Full fine-tune (the generation pathway, train_gen_stream_only), the recipe the published LIBERO
+    # checkpoints use, with its 5e-5 LR. float32 weights + grads + Adam state are ~42 GB per GPU under
+    # DDP, over a 40 GB A100; bfloat16 parameters fit (~25 GB), at the cost of rounding away the
+    # smallest updates.
+    "cosmos3_edge_full": {**_COSMOS3_EDGE, "--policy.dtype": "bfloat16"},
     # GR00T N1.7: the base (nvidia/GR00T-N1.7-3B) is --policy.base_model_path, which defaults to it, not
     # pretrained_path (a raw NVIDIA checkpoint has no LeRobot `type`). LeRobot's defaults freeze the LLM and
     # vision tower and tune projector + action head, the Isaac-GR00T fine-tune recipe. GR00T normalizes
@@ -172,10 +181,10 @@ CURATED: dict[str, dict[str, str]] = {
     },
 }
 
-COSMOS3 = ("cosmos3", "cosmos3_edge")
+COSMOS3 = ("cosmos3", "cosmos3_edge", "cosmos3_edge_full")
 
 # Denoising / flow-matching losses: sampled at random noise levels, a weak model-selection signal.
-GENERATIVE = {"diffusion", "smolvla", "pi0", "pi05", "cosmos3", "cosmos3_edge", "groot", "xvla"}
+GENERATIVE = {"diffusion", "smolvla", "pi0", "pi05", "cosmos3", "cosmos3_edge", "cosmos3_edge_full", "groot", "xvla"}
 
 BASE_FLAGS = ("--policy.path", "--policy.pretrained_path")
 
