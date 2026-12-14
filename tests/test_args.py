@@ -93,8 +93,9 @@ def test_explicit_checkpoint_wins_over_the_policy_default():
 
 
 def test_arms_take_several_with_a_gripper_each():
-    a = parse_args(BASE[:-2] + ["--arms='left-arm right-arm'", "--grippers='lg rg'", "--cameras=a"])
-    assert a.arms == ["left-arm", "right-arm"] and a.grippers == ["lg", "rg"]
+    a = parse_args(BASE[:-2] + ["--arms='left-arm right-arm'", "--grippers='lg rg'", "--cameras=a",
+                            "--action_space=ee"])
+    assert a.arms == ["left-arm", "right-arm"] and a.grippers == ["lg", "rg"] and a.action_space == "ee"
 
 
 @pytest.mark.parametrize("bad, msg", [
@@ -107,8 +108,3 @@ def test_bad_arms_exit_2(bad, msg, capsys):
     with pytest.raises(SystemExit) as e:
         parse_args(BASE[:-2] + ["--cameras=a"] + bad)
     assert e.value.code == 2 and msg in capsys.readouterr().err
-
-
-def test_several_arms_accept_ee():
-    a = parse_args(BASE[:-2] + ["--arms='l r'", "--grippers='lg rg'", "--cameras=a", "--action_space=ee"])
-    assert a.arms == ["l", "r"] and a.action_space == "ee"
