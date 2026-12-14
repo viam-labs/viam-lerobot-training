@@ -13,7 +13,7 @@ per org, register the container:
 
 ```sh
 viam train containers register --org-id=<org-id> \
-  --uri=docker.io/hipsterbrown/viam-lerobot-training:0.1.0-2 --description="LeRobot 02655292c training"
+  --uri=docker.io/hipsterbrown/viam-lerobot-training:0.3.0-1 --description="LeRobot 02655292c training, converter v0.2.0"
 viam train containers list --org-id=<org-id>    # note the container's id
 ```
 
@@ -22,7 +22,7 @@ and submit a job in the dataset's org (arguments in [section 2](#2-custom-argume
 ```sh
 viam train submit custom from-registry --dataset-id=<dataset-id> --org-id=<org-id> \
   --model-name=<name> --model-version=1 \
-  --script-name=viam-labs:lerobot-training --version=0.2.1 --container-id=<container-id> \
+  --script-name=viam-labs:lerobot-training --version=0.3.0 --container-id=<container-id> \
   --args=arms=follower-arm,cameras="'overhead-cam wrist-cam'",image_size=224,policy=act
 viam train logs --job-id=<job-id>
 ```
@@ -157,8 +157,8 @@ viam train containers register --uri=docker.io/<user>/viam-lerobot-training:<ver
   --description="LeRobot 02655292c training" --org-id=<org-id>
 ```
 
-Override `--build-arg LEROBOT_REF=<commit>` or `CONVERTER_REF=<commit>` to change the pinned LeRobot or
-`viam-sequence-to-lerobot` commits. The Docker Hub repo must be public. Never re-push a tag that's already registered; bump `<n>` instead.
+Override `--build-arg LEROBOT_REF=<commit>` or `CONVERTER_REF=<tag>` to change the pinned LeRobot commit or
+`viam-sequence-to-lerobot` release. The Docker Hub repo must be public. Never re-push a tag that's already registered; bump `<n>` instead.
 
 Building needs a Hugging Face token (from `hf auth login`) whose account has accepted the terms of
 `google/paligemma-3b-pt-224`; the image redistributes that tokenizer under the Gemma Terms of Use,
