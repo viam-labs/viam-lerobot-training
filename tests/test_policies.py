@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from model.policies import CURATED, train_flags
+from model.policies import COSMOS3, CURATED, train_flags
 
 
 def args(**kw):
@@ -107,6 +107,12 @@ def test_pi05_and_edge_recipes():
     e = CURATED["cosmos3_edge"]
     assert e["--peft.method_type"] == "LORA" and e["--policy.use_state"] == "true"
     assert int(e["--policy.chunk_size"]) % 4 == 0 and e["--policy.n_action_steps"] == e["--policy.chunk_size"]
+    f = CURATED["cosmos3_edge_full"]  # the same recipe without LoRA, in bfloat16 to fit 40 GB
+    assert not any(k.startswith("--peft.") for k in f) and "--policy.optimizer_lr" not in f
+    assert f["--policy.dtype"] == "bfloat16" and f["--policy.use_state"] == e["--policy.use_state"]
+    f32 = CURATED["cosmos3_edge_full_fp32"]  # float32 masters sharded by FSDP2, which replaces mixed_precision
+    assert "--policy.dtype" not in f32 and "--accelerator.mixed_precision" not in f32
+    assert f32["--parallelism.dp_shard"] == "2" and not any(k.startswith("--peft.") for k in f32)
 
 
 @pytest.mark.lerobot
@@ -122,6 +128,11 @@ def test_every_flag_parses_with_lerobots_config(policy):
         from lerobot.configs.types import NormalizationMode as N
         assert cfg.policy.normalization_mapping == {"VISUAL": N.IDENTITY, "STATE": N.QUANTILES, "ACTION": N.QUANTILES}
         assert cfg.policy.use_state and cfg.peft.lora_alpha == 32 and cfg.policy.chunk_size == 16
+    if policy == "cosmos3_edge_full_fp32":
+        import torch
+
+        assert cfg.policy.dtype == torch.float32 and cfg.parallelism.dp_shard == 2
+        assert cfg.accelerator.fsdp.mixed_precision_policy.param_dtype in ("bfloat16", torch.bfloat16)
     if policy == "groot":
         assert cfg.policy.base_model_path == "nvidia/GR00T-N1.7-3B" and cfg.policy.chunk_size == 16
         import torch
@@ -143,7 +154,7 @@ def test_every_flag_parses_with_lerobots_config(policy):
         assert x.normalization_mapping == {"VISUAL": N.IDENTITY, "STATE": N.MEAN_STD, "ACTION": N.MEAN_STD}
         assert (x.max_state_dim, x.tokenizer_max_length, x.chunk_size, cfg.steps) == (20, 64, 30, 20000)
         assert x.n_action_steps <= x.chunk_size
-    assert cfg.dataset.eval_split == 0.1 and cfg.eval_steps == cfg.save_freq == (5000 if policy in ("pi0", "cosmos3", "cosmos3_edge", "groot", "xvla") else 1000)
+    assert cfg.dataset.eval_split == 0.1 and cfg.eval_steps == cfg.save_freq == (5000 if policy in ("pi0", "groot", "xvla", *COSMOS3) else 1000)
 
 
 def test_save_freq_follows_eval_steps_for_best():
