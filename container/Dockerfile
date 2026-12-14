@@ -52,8 +52,9 @@ RUN python3 -c "import lerobot.scripts.lerobot_train as t; assert hasattr(t, 'Tr
 ENV HF_HOME=/opt/hf
 
 # smolvla loads its VLM weights (load_vlm_weights=true, config.vlm_model_name) from this repo at
-# job start; cache it so jobs never download it on GPU time.
-RUN python3 -c "from huggingface_hub import snapshot_download; snapshot_download('HuggingFaceTB/SmolVLM2-500M-Video-Instruct')" \
+# job start; cache it so jobs never download it on GPU time. Its onnx/ exports (5.9 GB) are unused.
+RUN python3 -c "from huggingface_hub import snapshot_download; \
+snapshot_download('HuggingFaceTB/SmolVLM2-500M-Video-Instruct', ignore_patterns=['onnx/*'])" \
     && find /opt/hf ! -perm -a+rw -exec chmod a+rwX {} +
 
 # pi0/pi05 tokenize task text with PaliGemma's tokenizer, which is gated on Hugging Face. LeRobot
@@ -77,8 +78,11 @@ RUN python3 -c "from transformers import AutoTokenizer; \
 # GR00T N1.7 builds from nvidia/GR00T-N1.7-3B (weights, statistics, processor config; not gated) and
 # loads its tokenizer and image/video processors from nvidia/Cosmos-Reason2-2B, which is gated. The
 # backbone itself is built from a config in LeRobot, so only Cosmos-Reason2's processor files are
-# cached, not its weights. The reload runs offline and without a token, as a job does.
-RUN python3 -c "from huggingface_hub import snapshot_download; snapshot_download('nvidia/GR00T-N1.7-3B')" \
+# cached, not its weights. GR00T's own weights (6.9 GB) are left out too, so other policies' jobs don't
+# pull them: a groot job downloads them at start, online, before its offline child (model.training.local_base).
+# The reload runs offline and without a token, as a job does.
+RUN python3 -c "from huggingface_hub import snapshot_download; \
+snapshot_download('nvidia/GR00T-N1.7-3B', ignore_patterns=['*.safetensors'])" \
     && find /opt/hf ! -perm -a+rw -exec chmod a+rwX {} +
 RUN --mount=type=secret,id=hf_token,required=true \
     HF_TOKEN="$(cat /run/secrets/hf_token)" python3 -c "from huggingface_hub import snapshot_download; \
