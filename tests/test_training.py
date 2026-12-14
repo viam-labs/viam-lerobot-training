@@ -242,23 +242,19 @@ def test_groot_pads_every_camera_to_one_square(monkeypatch, tmp_path, extra, exp
     assert {k: getattr(seen[0], k) for k in expected} == expected
 
 
-class _Stop(Exception):
-    pass
-
-
 @pytest.mark.parametrize("policy, offline", [("act", False), ("groot", True)])
-def test_groot_runs_hugging_face_offline(monkeypatch, policy, offline):
-    monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
-    monkeypatch.setattr(training.signal, "signal", lambda *a: None)
+def test_only_the_groot_child_runs_hugging_face_offline(policy, offline):
+    assert (training.child_env(policy).get("HF_HUB_OFFLINE") == "1") is offline
 
-    def stop(**kw):
-        raise _Stop
 
-    monkeypatch.setattr(training.logging, "basicConfig", stop)  # the step right after the env is set
-    with pytest.raises(_Stop):
-        training.main(["--binary_data_file=b", "--tabular_data_file=t", "--sequences_file=s",
-                       "--model_output_directory=o", "--arms=a", "--cameras=c", f"--policy={policy}"])
-    assert (os.environ.get("HF_HUB_OFFLINE") == "1") is offline
+def test_groot_fetches_a_hub_base_before_the_offline_child(monkeypatch, tmp_path):
+    import huggingface_hub
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", lambda repo: f"/cache/{repo}")
+    assert training.local_base("me/my-groot", "groot") == "/cache/me/my-groot"
+    assert training.local_base(str(tmp_path), "groot") == str(tmp_path), "a local base stays"
+    assert training.local_base("me/my-act", "act") == "me/my-act", "online children fetch their own"
+    assert training.local_base(None, "groot") is None
 
 
 @pytest.mark.lerobot

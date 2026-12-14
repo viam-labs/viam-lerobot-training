@@ -117,19 +117,31 @@ def check_checkpoint(args: argparse.Namespace) -> None:
         raise SystemExit(f"--policy.n_action_steps={steps} exceeds the chunk size ({chunk}) of the run on {base}")
 
 
+def child_env(policy: str) -> dict:
+    """GR00T trains offline: the container caches all it needs (base model, Cosmos-Reason2 processor
+    files), and online its processor asks the gated Cosmos-Reason2 repo for optional files it lacks,
+    while jobs have no token. Only the child is offline, so the pre-flight can still fetch a Hub base."""
+    return {"HF_HUB_OFFLINE": "1"} if policy == "groot" else {}
+
+
+def local_base(pretrained: str | None, policy: str) -> str | None:
+    """A Hub base for an offline child is downloaded now, while this process is online."""
+    if not pretrained or not child_env(policy) or Path(pretrained).is_dir():
+        return pretrained
+    from huggingface_hub import snapshot_download
+
+    return snapshot_download(pretrained)
+
+
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
-    if args.policy == "groot":
-        # The container caches all GR00T needs (base model, Cosmos-Reason2 processor files). Online, the
-        # processor asks the gated Cosmos-Reason2 repo for optional files it lacks and jobs have no token.
-        os.environ["HF_HUB_OFFLINE"] = "1"
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # a cancelled job unwinds through the child cleanup
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     faulthandler.enable()
     start = time.monotonic()
     gpus = cloud.gpu_count_and_diagnostics()
     args.vcodec = cloud.choose_vcodec(args.vcodec)
-    if args.workers is None and args.image_size:
+    if args.workers is None and image_args(args)["image_size"]:
         args.workers = max(1, (os.cpu_count() or 2) // 2)
     pkg_versions = versions()  # up front: a missing package must not throw away a finished run
     out = args.model_output_directory
@@ -139,6 +151,7 @@ def main(argv: list[str] | None = None) -> None:
     # The base-* dir must outlive the run (PEFT merge loads the base from it at package time): no early cleanup.
     args.pretrained_ref = args.pretrained
     args.pretrained = resolve_pretrained(args.pretrained, Path(tempfile.mkdtemp(prefix="base-")))
+    args.pretrained = local_base(args.pretrained, args.policy)
     check_checkpoint(args)        # pre-flight: before the slow conversion
     with tempfile.TemporaryDirectory(prefix="lerobot-") as tmp:
         work = Path(tmp)
@@ -166,7 +179,7 @@ def main(argv: list[str] | None = None) -> None:
         proc = subprocess.Popen(launch_cmd(gpus) + flags, start_new_session=True,
                                 env={**os.environ, "VIAM_METRICS_PATH": str(metrics_path), "PYTHONPATH": pythonpath,
                                      "VIAM_STATE_NOISE_STD": str(args.state_noise_std),
-                                     "VIAM_STATE_DROPOUT": str(args.state_dropout)})
+                                     "VIAM_STATE_DROPOUT": str(args.state_dropout), **child_env(args.policy)})
         try:
             stop_step, saved_best = watch(proc, metrics_path, run_dir / "checkpoints", es,
                                          prune_old=args.checkpoint == "best" or args.early_stop_patience > 0)
