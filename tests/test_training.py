@@ -226,6 +226,37 @@ def test_convert_passes_every_arm(monkeypatch, tmp_path):
     assert seen[0].arm_components == ("l", "r")
 
 
+@pytest.mark.parametrize("extra, expected", [
+    ([], {"image_size": None, "image_pad": False}),
+    (["--policy=groot"], {"image_size": 224, "image_pad": True}),
+    (["--policy=groot", "--image_size=256"], {"image_size": 256, "image_pad": True}),
+])
+def test_groot_pads_every_camera_to_one_square(monkeypatch, tmp_path, extra, expected):
+    import viam_sequence_to_lerobot.convert as conv
+
+    seen = []
+    monkeypatch.setattr(conv, "convert", seen.append)
+    args = parse_args(["--binary_data_file=b", "--tabular_data_file=t", "--sequences_file=s",
+                       "--model_output_directory=o", "--arms=a", "--cameras=c", *extra])
+    training.convert(args, tmp_path / "export", tmp_path / "ds")
+    assert {k: getattr(seen[0], k) for k in expected} == expected
+
+
+@pytest.mark.parametrize("policy, offline", [("act", False), ("groot", True)])
+def test_only_the_groot_child_runs_hugging_face_offline(policy, offline):
+    assert (training.child_env(policy).get("HF_HUB_OFFLINE") == "1") is offline
+
+
+def test_groot_fetches_a_hub_base_before_the_offline_child(monkeypatch, tmp_path):
+    import huggingface_hub
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", lambda repo: f"/cache/{repo}")
+    assert training.local_base("me/my-groot", "groot") == "/cache/me/my-groot"
+    assert training.local_base(str(tmp_path), "groot") == str(tmp_path), "a local base stays"
+    assert training.local_base("me/my-act", "act") == "me/my-act", "online children fetch their own"
+    assert training.local_base(None, "groot") is None
+
+
 @pytest.mark.lerobot
 def test_end_to_end_act(tmp_path):
     export = build_export(tmp_path, ["cam"], n_sequences=5)
@@ -252,7 +283,7 @@ def test_end_to_end_act(tmp_path):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("policy, env", [("smolvla", "LEROBOT_TEST_SMOLVLA"), ("cosmos3_edge", "LEROBOT_TEST_COSMOS3"),
-                                         ("pi05", "LEROBOT_TEST_PI05")])
+                                         ("pi05", "LEROBOT_TEST_PI05"), ("groot", "LEROBOT_TEST_GROOT")])
 def test_vla_smoke_on_gpu(tmp_path, policy, env):
     if not os.environ.get(env):
         pytest.skip(f"set {env}=1 (needs a CUDA GPU and a large checkpoint download)")
