@@ -194,7 +194,7 @@ CURATED: dict[str, dict[str, str]] = {
 COSMOS3 = ("cosmos3", "cosmos3_edge", "cosmos3_edge_full", "cosmos3_edge_full_fp32")
 
 # Denoising / flow-matching losses: sampled at random noise levels, a weak model-selection signal.
-GENERATIVE = {"diffusion", "smolvla", "pi0", "pi05", "cosmos3", "cosmos3_edge", "cosmos3_edge_full", "cosmos3_edge_full_fp32", "groot", "xvla"}
+GENERATIVE = {"diffusion", "smolvla", "pi0", "pi05", "groot", "xvla", *COSMOS3}
 
 BASE_FLAGS = ("--policy.path", "--policy.pretrained_path")
 

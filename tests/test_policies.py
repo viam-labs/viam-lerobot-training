@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from model.policies import CURATED, train_flags
+from model.policies import COSMOS3, CURATED, train_flags
 
 
 def args(**kw):
@@ -154,7 +154,7 @@ def test_every_flag_parses_with_lerobots_config(policy):
         assert x.normalization_mapping == {"VISUAL": N.IDENTITY, "STATE": N.MEAN_STD, "ACTION": N.MEAN_STD}
         assert (x.max_state_dim, x.tokenizer_max_length, x.chunk_size, cfg.steps) == (20, 64, 30, 20000)
         assert x.n_action_steps <= x.chunk_size
-    assert cfg.dataset.eval_split == 0.1 and cfg.eval_steps == cfg.save_freq == (5000 if policy in ("pi0", "cosmos3", "cosmos3_edge", "cosmos3_edge_full", "cosmos3_edge_full_fp32", "groot", "xvla") else 1000)
+    assert cfg.dataset.eval_split == 0.1 and cfg.eval_steps == cfg.save_freq == (5000 if policy in ("pi0", "groot", "xvla", *COSMOS3) else 1000)
 
 
 def test_save_freq_follows_eval_steps_for_best():
