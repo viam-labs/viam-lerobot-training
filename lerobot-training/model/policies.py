@@ -8,6 +8,7 @@ train_metadata.json should show one value).
 
 from __future__ import annotations
 
+import json
 import logging
 
 logger = logging.getLogger("lerobot-training")
@@ -30,6 +31,35 @@ _COSMOS3 = {
     "--policy.gradient_checkpointing": "true",
     "--accelerator.mixed_precision": "bf16",
     "--eval_steps": "5000",  # full fine-tune: see pi0
+}
+
+# lerobot/xvla-base's florence_config, verbatim. XVLAConfig defaults it to {}, which cannot build the Florence-2
+# backbone at all; pretrained_path starts from class defaults, so the xvla preset passes this as a JSON flag.
+XVLA_FLORENCE_CONFIG = {
+    "model_type": "florence2", "bos_token_id": 0, "eos_token_id": 2, "ignore_index": -100, "pad_token_id": 1,
+    "projection_dim": 1024,
+    "text_config": {
+        "vocab_size": 51289, "activation_dropout": 0.1, "activation_function": "gelu", "add_bias_logits": False,
+        "add_final_layer_norm": False, "attention_dropout": 0.1, "bos_token_id": 0, "classif_dropout": 0.1,
+        "classifier_dropout": 0.0, "d_model": 1024, "decoder_attention_heads": 16, "decoder_ffn_dim": 4096,
+        "decoder_layerdrop": 0.0, "decoder_layers": 12, "decoder_start_token_id": 2, "dropout": 0.1,
+        "early_stopping": True, "encoder_attention_heads": 16, "encoder_ffn_dim": 4096, "encoder_layerdrop": 0.0,
+        "encoder_layers": 12, "eos_token_id": 2, "forced_eos_token_id": 2, "forced_bos_token_id": 0,
+        "gradient_checkpointing": False, "init_std": 0.02, "is_encoder_decoder": True,
+        "label2id": {"LABEL_0": 0, "LABEL_1": 1, "LABEL_2": 2}, "max_position_embeddings": 4096,
+        "no_repeat_ngram_size": 3, "normalize_before": False, "num_hidden_layers": 12, "pad_token_id": 1,
+        "scale_embedding": False, "num_beams": 3,
+    },
+    "vision_config": {
+        "model_type": "davit", "drop_path_rate": 0.1, "patch_size": [7, 3, 3, 3], "patch_stride": [4, 2, 2, 2],
+        "patch_padding": [3, 1, 1, 1], "patch_prenorm": [False, True, True, True], "enable_checkpoint": False,
+        "dim_embed": [256, 512, 1024, 2048], "num_heads": [8, 16, 32, 64], "num_groups": [8, 16, 32, 64],
+        "depths": [1, 1, 9, 1], "window_size": 12, "projection_dim": 1024,
+        "visual_temporal_embedding": {"type": "COSINE", "max_temporal_embeddings": 100},
+        "image_pos_embed": {"type": "learned_abs_2d", "max_pos_embeddings": 50},
+        "image_feature_source": ["spatial_avg_pool", "temporal_avg_pool"],
+    },
+    "vocab_size": 51289, "torch_dtype": "float32", "is_encoder_decoder": True,
 }
 
 # evo1 is deliberately not curated: its docs (evo1.mdx) are a two-stage recipe (stage1 from
@@ -111,12 +141,41 @@ CURATED: dict[str, dict[str, str]] = {
         "--steps": "20000",
         "--eval_steps": "5000",  # full fine-tune of a 3B model: see pi0
     },
+    # X-VLA 0.9B (Florence-2 + soft-prompted flow-matching transformer), LeRobot's fine-tune recipe (xvla.mdx):
+    # bf16, everything trained (the class defaults already unfreeze the VLM, transformer and soft prompts),
+    # 20000 steps. The scheduler shrinks its 30k decay to the run length itself.
+    "xvla": {
+        "--policy.type": "xvla",
+        "--policy.pretrained_path": "lerobot/xvla-base",
+        "--policy.florence_config": json.dumps(XVLA_FLORENCE_CONFIG, separators=(",", ":")),
+        # ee6d hard-codes a channel order, metres (XYZ_SCALE) and BCE grippers; our ee actions are mm positions.
+        # auto is MSE over the real dims, padded to max_action_dim 20 (so the action head keeps the base's shape).
+        "--policy.action_mode": "auto",
+        "--policy.max_state_dim": "20",  # the base's proprio width: 32 (class default) fails the strict weight load
+        # Views are stacked, so every camera must share a shape: the model resizes and pads each to 224x224 (left
+        # and top, as the base was trained), so the converter's GR00T image_pad is not needed.
+        "--policy.resize_imgs_with_padding": "[224,224]",
+        "--policy.num_image_views": "3",
+        # Language padding length (pad_language_to=max_length), not a weight shape. The base stores 1024, but the
+        # padded text joins ~50 tokens per camera and the action chunk in a sequence capped at max_len_seq 512:
+        # 1024 cannot fit. Short task strings need far less; 64 is the class default.
+        "--policy.tokenizer_max_length": "64",
+        "--policy.chunk_size": "30",  # the base's horizon (class default 32)
+        "--policy.n_action_steps": "30",
+        # The base normalizes actions only. Our state is mm positions too, so it gets MEAN_STD as well. A dict flag
+        # replaces the whole mapping; VISUAL stays IDENTITY because the xvla processor applies ImageNet stats itself.
+        "--policy.normalization_mapping": '{"VISUAL":"IDENTITY","STATE":"MEAN_STD","ACTION":"MEAN_STD"}',
+        # float32 by default; bf16 per the docs, so a full fine-tune fits a 40 GB A100.
+        "--policy.dtype": "bfloat16",
+        "--steps": "20000",
+        "--eval_steps": "5000",  # full fine-tune: see pi0
+    },
 }
 
 COSMOS3 = ("cosmos3", "cosmos3_edge")
 
 # Denoising / flow-matching losses: sampled at random noise levels, a weak model-selection signal.
-GENERATIVE = {"diffusion", "smolvla", "pi0", "pi05", "cosmos3", "cosmos3_edge", "groot"}
+GENERATIVE = {"diffusion", "smolvla", "pi0", "pi05", "cosmos3", "cosmos3_edge", "groot", "xvla"}
 
 BASE_FLAGS = ("--policy.path", "--policy.pretrained_path")
 
