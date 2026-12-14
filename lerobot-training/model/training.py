@@ -70,7 +70,7 @@ def convert(args: argparse.Namespace, export_dir: Path, dataset_root: Path):
         install_gripper_normalizer(args.gripper_open, args.gripper_closed)
     return run(ConversionConfig(
         export_dir=export_dir, output_root=dataset_root, repo_id=DATASET_REPO_ID,
-        task=args.task or None, camera_components=tuple(args.cameras), arm_components=(args.arm,),
+        task=args.task or None, camera_components=tuple(args.cameras), arm_components=tuple(args.arms),
         grippers=tuple(args.grippers), gripper_key=args.gripper_key,
         action_space=args.action_space,
         action_arm=None if args.action_source == "next_state" else args.action_source,

@@ -12,7 +12,7 @@ CAM = "cam"
 
 
 def args_for(files, **kw):
-    return Namespace(**files, cameras=[CAM], arm="follower-arm", grippers=[], action_source="next_state",
+    return Namespace(**files, cameras=[CAM], arms=["follower-arm"], grippers=[], action_source="next_state",
                      action_space="joints", **kw)
 
 
@@ -48,6 +48,13 @@ def test_ee_requires_end_position_on_the_arm(tmp_path):
     rows = [{**r, "method_name": "EndPosition"} if r["component_name"] == "follower-arm" else r for r in table]
     pq.write_table(pa.Table.from_pylist(rows), files["tabular_data_file"])
     cloud.check_components(args_for_ee(files))
+
+
+def test_every_arm_is_checked(tmp_path):
+    args = args_for(local_files(build_export(tmp_path, [CAM])))  # the export has follower-arm JointPositions
+    args.arms = ["follower-arm", "right-arm"]
+    with pytest.raises(SystemExit, match=r"export: right-arm\. Present"):  # only right-arm is missing
+        cloud.check_components(args)
 
 
 def test_check_components_runs_before_staging(tmp_path):

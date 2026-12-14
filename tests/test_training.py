@@ -185,6 +185,48 @@ def test_gripper_normalization_reaches_the_real_converter(monkeypatch, tmp_path)
 
 
 @pytest.mark.lerobot
+def test_two_arms_reach_the_real_converter(monkeypatch, tmp_path):
+    """--arms/--grippers end to end: per arm its joints then its normalized grip, in --arms order."""
+    import json
+
+    import numpy as np
+    import pyarrow.parquet as pq
+    import viam_sequence_to_lerobot.convert as conv
+    from model import cloud
+
+    monkeypatch.setattr(conv, "gripper_value", conv.gripper_value)  # undo the wrap after the test
+    export = build_export(tmp_path, ["cam"], n_sequences=2, gripper=["g1", "g2"], leader=True)
+    files = [f"--{k}={v}" for k, v in local_files(export).items()]
+    args = parse_args([*files, "--model_output_directory=o", "--arms='follower-arm leader-arm'", "--cameras=cam",
+                       "--grippers='g1 g2'", "--gripper_open=100", "--gripper_closed=0", "--image_size=64",
+                       "--workers=1"])
+    args.vcodec = cloud.choose_vcodec("auto")
+    training.convert(args, export, tmp_path / "ds")
+    info = json.loads((tmp_path / "ds" / "meta" / "info.json").read_text())
+    names = info["features"]["observation.state"]["names"]
+    assert names == ([f"follower-arm.joint_{j}" for j in range(6)] + ["g1.position"]
+                     + [f"leader-arm.joint_{j}" for j in range(6)] + ["g2.position"])
+    table = pq.read_table(next((tmp_path / "ds" / "data").rglob("*.parquet")))
+    for column in ("observation.state", "action"):
+        rows = np.array(table.column(column).to_pylist())
+        assert rows.shape[1] == 14, column
+        # Both grips read the tick, normalized to 1 - tick/100; the follower's joint_0 is the tick.
+        for grip in (6, 13):
+            np.testing.assert_allclose(rows[:, grip], 1 - rows[:, 0] / 100, atol=1e-6, err_msg=column)
+
+
+def test_convert_passes_every_arm(monkeypatch, tmp_path):
+    import viam_sequence_to_lerobot.convert as conv
+
+    seen = []
+    monkeypatch.setattr(conv, "convert", seen.append)
+    args = parse_args(["--binary_data_file=b", "--tabular_data_file=t", "--sequences_file=s",
+                       "--model_output_directory=o", "--arms='l r'", "--cameras=c"])
+    training.convert(args, tmp_path / "export", tmp_path / "ds")
+    assert seen[0].arm_components == ("l", "r")
+
+
+@pytest.mark.lerobot
 def test_end_to_end_act(tmp_path):
     export = build_export(tmp_path, ["cam"], n_sequences=5)
     out = tmp_path / "out"

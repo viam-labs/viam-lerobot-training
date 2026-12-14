@@ -23,7 +23,7 @@ and submit a job in the dataset's org (arguments in [section 2](#2-custom-argume
 viam train submit custom from-registry --dataset-id=<dataset-id> --org-id=<org-id> \
   --model-name=<name> --model-version=1 \
   --script-name=viam-labs:lerobot-training --version=0.2.1 --container-id=<container-id> \
-  --args=arm=follower-arm,cameras="'overhead-cam wrist-cam'",image_size=224,policy=act
+  --args=arms=follower-arm,cameras="'overhead-cam wrist-cam'",image_size=224,policy=act
 viam train logs --job-id=<job-id>
 ```
 
@@ -50,13 +50,13 @@ policy that follows whichever instruction it is given; ACT and diffusion ignore 
 
 | arg | default | meaning |
 |---|---|---|
-| `arm` | required | the one follower arm component (the controller drives one arm) |
-| `grippers` | unset | at most one gripper, captured with `DoCommand` |
+| `arms` (alias `arm`) | required | one or more follower arms, space-separated |
+| `grippers` | unset | none, or one per arm in the same order, captured with `DoCommand` |
 | `gripper_key` | `position` | numeric field of the gripper's `DoCommand` response |
 | `gripper_open`, `gripper_closed` | unset | the gripper's raw reading fully open / fully closed (both, with `grippers`). State and action become 0 = open ... 1 = closed (clamped), what `vla:controller`'s `do_command` gripper feeds the policy. Without them the raw value is trained and the controller's scale won't match |
 | `action_space` | `joints` | `ee` trains on the absolute end-effector pose plus gripper (needs `EndPosition` captured; not with a leader `action_source`) |
 | `cameras` | required | space-separated camera components; the first is the frame clock |
-| `action_source` | `next_state` | or a leader arm component whose `JointPositions` is the action (arm-only: not with a gripper) |
+| `action_source` | `next_state` | or a leader arm component whose `JointPositions` is the action (one arm, arm-only: not with a gripper) |
 | `fps` | `10` | must match the capture `frequency_hz` |
 | `image_size` | unset | downscale the longest image side. `224` makes jobs much faster |
 | `vcodec` | `auto` | `auto` uses the first hardware encoder that works on the machine, else software |
@@ -132,7 +132,7 @@ docker run --rm --platform linux/amd64 --shm-size=2g -v "$PWD":/work -w /work \
   -e PYTHONPATH=/work/lerobot-training <image> python3 -m model.training \
   --binary_data_file=export/binary_data.parquet --tabular_data_file=export/tabular_data.parquet \
   --sequences_file=export/sequences.parquet --model_output_directory=out \
-  --arm=follower-arm --cameras="overhead-cam wrist-cam" --image_size=224 --steps=2000
+  --arms=follower-arm --cameras="overhead-cam wrist-cam" --image_size=224 --steps=2000
 ```
 
 `viam training-script test-local` does not support sequence datasets.
@@ -175,7 +175,7 @@ viam training-script update --org-id=<org-id> --script-name=lerobot-training --v
 viam train submit custom from-registry --dataset-id=<dataset-id> --org-id=<org-id> \
   --model-name=<name> --model-version=1 --version=1 \
   --script-name=<org-id>:lerobot-training --container-id=<container-id> \
-  --args=arm=follower-arm,cameras="'overhead-cam wrist-cam'",image_size=224,policy=act
+  --args=arms=follower-arm,cameras="'overhead-cam wrist-cam'",image_size=224,policy=act
 viam train logs --job-id=<job-id>
 ```
 
@@ -208,6 +208,13 @@ camera name replaced by `_`; `state_joint_indices` lists the arm joints in the s
 ```
 
 For a VLA model, `{"command": "start", "task": "close the box"}` overrides the configured `task`.
+
+### Several arms
+
+`arms="'left-arm right-arm'"` with `grippers="'left-gripper right-gripper'"`. `joints` rows are each arm's joints then
+its gripper, in order; `ee` rows are every arm's pose (its own base frame) then every grip, which is `vla:controller`
+`ee-pose` with `reference_frame: <arm>_origin` per limb. `joints` with several arms deploys with `vla:controller`
+`limbs`. `gripper_open`/`gripper_closed` apply to every gripper.
 
 ## Development
 
