@@ -134,28 +134,16 @@ def test_every_flag_parses_with_lerobots_config(policy):
         from model.policies import XVLA_FLORENCE_CONFIG
 
         x = cfg.policy
+        assert (x.type, str(x.pretrained_path), x.num_image_views) == ("xvla", "lerobot/xvla-base", 3)
         assert x.florence_config == XVLA_FLORENCE_CONFIG and x.get_florence_config().vision_config.projection_dim == 1024
+        f = x.florence_config  # the base's architecture fields, which the class defaults get wrong
+        assert f["vision_config"]["dim_embed"] == [256, 512, 1024, 2048]
+        assert f["text_config"]["d_model"] == 1024 and f["text_config"]["encoder_layers"] == 12
         assert x.dtype == torch.bfloat16 and x.action_mode == "auto" and x.resize_imgs_with_padding == (224, 224)
         assert x.normalization_mapping == {"VISUAL": N.IDENTITY, "STATE": N.MEAN_STD, "ACTION": N.MEAN_STD}
         assert (x.max_state_dim, x.tokenizer_max_length, x.chunk_size, cfg.steps) == (20, 64, 30, 20000)
+        assert x.n_action_steps <= x.chunk_size
     assert cfg.dataset.eval_split == 0.1 and cfg.eval_steps == cfg.save_freq == (5000 if policy in ("pi0", "cosmos3", "cosmos3_edge", "groot", "xvla") else 1000)
-
-
-def test_xvla_recipe():
-    """Class defaults differ from lerobot/xvla-base's config.json: the base's architecture fields are pinned."""
-    import json
-
-    x = CURATED["xvla"]
-    assert (x["--policy.type"], x["--policy.pretrained_path"]) == ("xvla", "lerobot/xvla-base")
-    assert x["--policy.action_mode"] == "auto" and x["--policy.dtype"] == "bfloat16"
-    florence = json.loads(x["--policy.florence_config"])
-    assert florence["vision_config"]["dim_embed"] == [256, 512, 1024, 2048]
-    assert florence["text_config"]["d_model"] == 1024 and florence["text_config"]["encoder_layers"] == 12
-    assert json.loads(x["--policy.resize_imgs_with_padding"]) == [224, 224]
-    assert x["--policy.max_state_dim"] == "20" and x["--policy.num_image_views"] == "3"
-    assert json.loads(x["--policy.normalization_mapping"]) == {"VISUAL": "IDENTITY", "STATE": "MEAN_STD",
-                                                               "ACTION": "MEAN_STD"}
-    assert int(x["--policy.n_action_steps"]) <= int(x["--policy.chunk_size"])
 
 
 def test_save_freq_follows_eval_steps_for_best():
