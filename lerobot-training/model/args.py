@@ -27,8 +27,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="model.training", allow_abbrev=False)
     for name in ("binary_data_file", "tabular_data_file", "sequences_file", "model_output_directory"):
         p.add_argument(f"--{name}", type=Path, required=True)
-    p.add_argument("--arms", "--arm", dest="arms", type=words, required=True,
-                   help="follower arm components, space-separated; concatenated in order")
+    p.add_argument("--arms", "--arm", dest="arms", type=words, default=[],
+                   help="follower arm components, space-separated; concatenated in order (required without --sensor)")
+    p.add_argument("--sensor", type=unquote, default=None,
+                   help="a sensor whose Readings give state and action instead of an arm, one frame per decision")
+    p.add_argument("--state_keys", type=words, default=[], help="with --sensor: Readings keys for observation.state")
+    p.add_argument("--state_names", type=words, default=[], help="with --sensor: one name per state value")
+    p.add_argument("--action_key", type=unquote, default=None, help="with --sensor: the Readings key of each decision")
+    p.add_argument("--action_names", type=words, default=[], help="with --sensor: one name per action value")
+    p.add_argument("--min_frames", type=int, default=10, help="skip episodes with fewer frames")
     p.add_argument("--grippers", type=words, default=[],
                    help="grippers captured with DoCommand: none, or one per arm in the same order")
     p.add_argument("--gripper_key", default="position")
@@ -39,7 +46,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="joints, or ee: absolute end-effector pose (from EndPosition) plus gripper")
     p.add_argument("--cameras", type=words, required=True, help="camera components; the first is the frame clock")
     p.add_argument("--action_source", default="next_state", help="next_state, or a leader arm component")
-    p.add_argument("--fps", type=int, default=10, help="must match the capture frequency_hz")
+    p.add_argument("--fps", type=int, default=10,
+                   help="must match the capture frequency_hz; with --sensor (decision frames) only a label")
     p.add_argument("--image_size", type=int, default=None)
     p.add_argument("--vcodec", default="auto")
     p.add_argument("--workers", type=int, default=None)
@@ -66,11 +74,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         a.checkpoint = "best" if a.policy == "act" else "last"
     if a.early_stop_patience < 0:
         p.error("--early_stop_patience must be >= 0 (0 turns early stopping off)")
-    if not a.arms:
+    if a.sensor:
+        if a.arms or a.grippers or a.action_source != "next_state" or a.action_space != "joints":
+            p.error("--sensor replaces the arm: no --arms, --grippers, --action_source or --action_space")
+        if not (a.state_keys and a.state_names and a.action_key and a.action_names):
+            p.error("--sensor needs --state_keys, --state_names, --action_key and --action_names")
+        if len(a.cameras) != 1:
+            p.error("--sensor takes one camera")
+    elif a.state_keys or a.state_names or a.action_key or a.action_names:
+        p.error("--state_keys, --state_names, --action_key and --action_names need --sensor")
+    elif not a.arms:
         p.error("--arms must name at least one arm")
-    names = [*a.cameras, *a.arms, *a.grippers]
+    names = [*a.cameras, *a.arms, *a.grippers, *([a.sensor] if a.sensor else [])]
     if len(set(names)) != len(names):
-        p.error(f"camera, arm and gripper names must be distinct: {names}")
+        p.error(f"camera, arm, gripper and sensor names must be distinct: {names}")
     if a.grippers and len(a.grippers) != len(a.arms):
         p.error(f"--grippers takes one per arm: got {len(a.grippers)} for {len(a.arms)} arms")
     if (a.gripper_open is None) != (a.gripper_closed is None):

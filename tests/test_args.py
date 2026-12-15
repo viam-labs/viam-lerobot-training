@@ -108,3 +108,38 @@ def test_bad_arms_exit_2(bad, msg, capsys):
     with pytest.raises(SystemExit) as e:
         parse_args(BASE[:-2] + ["--cameras=a"] + bad)
     assert e.value.code == 2 and msg in capsys.readouterr().err
+
+
+SENSOR = ["--binary_data_file=b", "--tabular_data_file=t", "--sequences_file=s", "--model_output_directory=o",
+          "--cameras=top-cam", "--sensor=push-state", "--state_keys='pusher goal'",
+          "--state_names='pusher_x pusher_y goal_x goal_y'", "--action_key=decision", "--action_names='mode dx dy'"]
+
+
+def test_a_sensor_replaces_the_arms():
+    a = parse_args(SENSOR + ["--min_frames=1"])
+    assert (a.arms, a.sensor, a.state_keys, a.action_key, a.min_frames) == ([], "push-state", ["pusher", "goal"],
+                                                                             "decision", 1)
+    assert a.state_names == ["pusher_x", "pusher_y", "goal_x", "goal_y"] and a.action_names == ["mode", "dx", "dy"]
+    assert parse_args(BASE).min_frames == 10 and parse_args(BASE).sensor is None
+
+
+@pytest.mark.parametrize("bad, msg", [
+    (["--arms=xarm"], "replaces the arm"),
+    (["--action_space=ee"], "replaces the arm"),
+    (["--action_key="], "needs --state_keys"),
+    (["--cameras='a b'"], "one camera"),
+    (["--cameras=push-state"], "distinct"),
+])
+def test_bad_sensor_args_exit_2(bad, msg, capsys):
+    with pytest.raises(SystemExit) as e:
+        parse_args(SENSOR + bad)
+    assert e.value.code == 2 and msg in capsys.readouterr().err
+
+
+def test_sensor_keys_need_a_sensor_and_arms_are_still_required_without_one(capsys):
+    with pytest.raises(SystemExit):
+        parse_args(BASE + ["--state_keys=pusher"])
+    assert "need --sensor" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        parse_args(BASE[:-2] + ["--cameras=a"])
+    assert "at least one arm" in capsys.readouterr().err
