@@ -33,9 +33,10 @@ def _row(table: dict, seq: str, ts: datetime, component: str, method: str, **dat
 
 
 def build_export(root: Path, cameras: list[str], *, n_sequences=2, gripper=None, leader=False,
-                 absolute=False, tasks=None) -> Path:
+                 absolute=False, tasks=None, sensor=None) -> Path:
     """Write an n-sequence Viam export (follower arm, 10 Hz; optional leader arm and DoCommand
-    gripper, or a list of them) under root/export and return that dir. tasks: one task per sequence, default all alike."""
+    gripper, or a list of them) under root/export and return that dir. tasks: one task per sequence, default all alike.
+    sensor: also a push-state-like sensor's Readings, one decision per three ticks: 6 decision frames a sequence."""
     export = root / "export"
     seqs = [f"seq-{i}" for i in range(n_sequences)]
     starts = [BASE + timedelta(minutes=i) for i in range(n_sequences)]
@@ -62,6 +63,11 @@ def build_export(root: Path, cameras: list[str], *, n_sequences=2, gripper=None,
             for arm, offset in arms:
                 payload = json.dumps({"positions": {"values": [tick + offset + j for j in range(N_JOINTS)]}})
                 _row(tabular, seq, ts + timedelta(milliseconds=2), arm, "JointPositions", payload=payload)
+            if sensor:  # decision d is made at tick 3d (moving) and kept through the settle at ticks 3d+1, 3d+2
+                reading = {"pusher": [0.01 * ((tick + 2) // 3), 0.0], "goal": [0.2, 0.0],
+                           "decision": [0.0, 0.01, float(tick // 3)], "settled": tick % 3 > 0}
+                _row(tabular, seq, ts + timedelta(milliseconds=4), sensor, "Readings",
+                     payload=json.dumps({"readings": reading}))
             for g in [gripper] if isinstance(gripper, str) else gripper or []:
                 payload = json.dumps({"docommand_output": {"position": float(tick)}})
                 _row(tabular, seq, ts + timedelta(milliseconds=3), g, "DoCommand", payload=payload)

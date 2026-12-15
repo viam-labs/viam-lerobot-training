@@ -299,3 +299,38 @@ def test_vla_smoke_on_gpu(tmp_path, policy, env):
         assert (out / "tokenizer").is_dir() and not (out / "adapter_config.json").exists()
         assert json.loads((out / "config.json").read_text())["dtype"] == "bfloat16"
     assert math.isfinite(json.loads((out / "train_metadata.json").read_text())["final_loss"])
+
+
+def test_convert_passes_the_sensor_source_only_with_a_sensor(monkeypatch, tmp_path):
+    import viam_sequence_to_lerobot.convert as conv
+
+    seen = []
+    monkeypatch.setattr(conv, "ConversionConfig", lambda **kw: kw)
+    monkeypatch.setattr(conv, "convert", seen.append)
+    files = ["--binary_data_file=b", "--tabular_data_file=t", "--sequences_file=s", "--model_output_directory=o"]
+    training.convert(parse_args(files + ["--sensor=push-state", "--cameras=top-cam", "--state_keys='pusher goal'",
+                                         "--state_names='px py gx gy'", "--action_key=decision",
+                                         "--action_names='mode dx dy'", "--min_frames=1"]), tmp_path, tmp_path / "ds")
+    training.convert(parse_args(files + ["--arms=xarm", "--cameras=c"]), tmp_path, tmp_path / "ds")
+    sensor, arm = seen
+    assert (sensor["sensor"], sensor["arm_components"], sensor["min_frames"]) == ("push-state", (), 1)
+    assert sensor["state_keys"] == ("pusher", "goal") and sensor["action_names"] == ("mode", "dx", "dy")
+    assert "sensor" not in arm and arm["min_frames"] == 10  # the arm path calls the converter as before
+
+
+@pytest.mark.lerobot
+def test_end_to_end_act_on_a_sensor(tmp_path):
+    """--sensor through the real (draft) converter and a tiny ACT: 4 state values, 3 action values."""
+    export = build_export(tmp_path, ["cam"], n_sequences=5, sensor="push-state")
+    out = tmp_path / "out"
+    files = [f"--{k}={v}" for k, v in local_files(export).items()]
+    training.main([*files, f"--model_output_directory={out}", "--cameras=cam", "--sensor=push-state",
+                   "--state_keys='pusher goal'", "--state_names='pusher_x pusher_y goal_x goal_y'",
+                   "--action_key=decision", "--action_names='mode dx dy'", "--min_frames=1",
+                   "--policy=act", "--steps=4", "--batch_size=2", "--image_size=64",
+                   f"--extra='{TINY_ACT} --eval_steps=2 --log_freq=1'"])
+    info = json.loads((out / "meta" / "info.json").read_text())["features"]
+    assert info["observation.state"]["names"] == ["pusher_x", "pusher_y", "goal_x", "goal_y"]
+    assert info["action"]["names"] == ["mode", "dx", "dy"]
+    meta = json.loads((out / "train_metadata.json").read_text())
+    assert meta["episodes"] == 5 and meta["frames"] == 5 * 6 and math.isfinite(meta["final_loss"])

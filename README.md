@@ -57,6 +57,10 @@ policy that follows whichever instruction it is given; ACT and diffusion ignore 
 | `action_space` | `joints` | `ee` trains on the absolute end-effector pose plus gripper (needs `EndPosition` captured; not with a leader `action_source`) |
 | `cameras` | required | space-separated camera components; the first is the frame clock |
 | `action_source` | `next_state` | or a leader arm component whose `JointPositions` is the action (one arm, arm-only: not with a gripper) |
+| `sensor` | unset | draft: a sensor component whose Readings supply state and action, in place of arms; one frame per decision (see the converter's "State and action from a sensor") |
+| `state_keys`, `state_names` | unset | with `sensor`: the Readings keys concatenated into `observation.state`, and one name per value |
+| `action_key`, `action_names` | unset | with `sensor`: the Readings key read as the action, and one name per value |
+| `min_frames` | 10 | episodes shorter than this are skipped |
 | `fps` | `10` | must match the capture `frequency_hz` |
 | `image_size` | unset | downscale the longest image side. `224` makes jobs much faster |
 | `vcodec` | `auto` | `auto` uses the first hardware encoder that works on the machine, else software |

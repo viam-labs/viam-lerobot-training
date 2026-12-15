@@ -12,8 +12,8 @@ CAM = "cam"
 
 
 def args_for(files, **kw):
-    return Namespace(**files, cameras=[CAM], arms=["follower-arm"], grippers=[], action_source="next_state",
-                     action_space="joints", **kw)
+    return Namespace(**{**dict(cameras=[CAM], arms=["follower-arm"], grippers=[], action_source="next_state",
+                                action_space="joints", sensor=None), **files, **kw})
 
 
 def args_for_ee(files):
@@ -109,3 +109,15 @@ def test_large_shm_adds_nothing(monkeypatch, tmp_path):
     monkeypatch.setattr(cloud, "SHM", tmp_path)
     monkeypatch.setattr(cloud.shutil, "disk_usage", lambda p: type("U", (), {"total": 2 << 30})())
     assert cloud.shm_workers() == []
+
+
+def test_a_sensor_must_carry_every_state_and_action_key(tmp_path):
+    files = local_files(build_export(tmp_path, [CAM], sensor="push-state"))
+    args = args_for(files, arms=[], sensor="push-state", state_keys=["pusher", "goal"], action_key="decision")
+    cloud.check_components(args)
+    args.state_keys = ["pusher", "velocity"]
+    with pytest.raises(SystemExit, match=r"export: push-state\.velocity\. Present"):
+        cloud.check_components(args)
+    args.sensor = "other-sensor"
+    with pytest.raises(SystemExit, match="other-sensor"):
+        cloud.check_components(args)

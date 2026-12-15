@@ -74,8 +74,18 @@ def convert(args: argparse.Namespace, export_dir: Path, dataset_root: Path):
         grippers=tuple(args.grippers), gripper_key=args.gripper_key,
         action_space=args.action_space,
         action_arm=None if args.action_source == "next_state" else args.action_source,
-        fps=args.fps, vcodec=args.vcodec, workers=args.workers, **image_args(args),
+        fps=args.fps, vcodec=args.vcodec, workers=args.workers, min_frames=args.min_frames,
+        **image_args(args), **sensor_args(args),
     ))
+
+
+def sensor_args(args: argparse.Namespace) -> dict:
+    """The converter's sensor source (a draft-branch converter option), only when --sensor is given, so the arm
+    path calls the released converter exactly as before."""
+    if not args.sensor:
+        return {}
+    return {"sensor": args.sensor, "state_keys": tuple(args.state_keys), "state_names": tuple(args.state_names),
+            "action_key": args.action_key, "action_names": tuple(args.action_names)}
 
 
 def image_args(args: argparse.Namespace) -> dict:
