@@ -152,24 +152,33 @@ def check_components(args: argparse.Namespace) -> None:
         expected.append((args.action_source, "JointPositions"))
     missing = [c for c in args.cameras if c not in cameras]
     missing += [component for component, method in expected if (component, method) not in readings]
+    keys = None
     if args.sensor and (args.sensor, "Readings") in readings:
-        missing += sensor_keys_missing(args)
+        keys = sensor_keys_seen(args)
+        missing += [f"{args.sensor}.{k}" for k in [*args.state_keys, args.action_key] if k not in keys]
     if missing:
         present = sorted({f"{c} (GetImages)" for c in cameras} | {f"{c} ({m})" for c, m in readings})
+        if keys is not None:
+            present.append(f"{args.sensor} keys: {', '.join(sorted(keys))}")
         raise SystemExit(
             f"Components not found in the export: {', '.join(missing)}. Present: {', '.join(present)}"
         )
 
 
-def sensor_keys_missing(args: argparse.Namespace) -> list[str]:
-    """The --state_keys and --action_key that none of the sensor's Readings carry, as "<sensor>.<key>"."""
+def sensor_keys_seen(args: argparse.Namespace) -> set[str]:
+    """The keys the sensor's Readings carry; rows that aren't JSON or hold no dict are skipped, as the converter does."""
     table = pq.read_table(args.tabular_data_file, columns=["component_name", "method_name", "payload"])
-    seen = set()
+    seen: set[str] = set()
     for row in table.to_pylist():
         if (row["component_name"], row["method_name"]) == (args.sensor, "Readings"):
-            payload = json.loads(row["payload"])
-            seen |= set(payload.get("readings", payload))
-    return [f"{args.sensor}.{k}" for k in [*args.state_keys, args.action_key] if k not in seen]
+            try:
+                payload = json.loads(row["payload"])
+            except (TypeError, ValueError):
+                continue
+            readings = payload.get("readings", payload) if isinstance(payload, dict) else None
+            if isinstance(readings, dict):
+                seen |= set(readings)
+    return seen
 
 
 SHM = Path("/dev/shm")

@@ -121,3 +121,22 @@ def test_a_sensor_must_carry_every_state_and_action_key(tmp_path):
     args.sensor = "other-sensor"
     with pytest.raises(SystemExit, match="other-sensor"):
         cloud.check_components(args)
+
+
+def test_sensor_key_check_skips_bad_payloads_and_lists_the_keys_present(tmp_path):
+    import json
+
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    files = local_files(build_export(tmp_path, [CAM], sensor="push-state"))
+    path = files["tabular_data_file"]
+    table = pq.read_table(path).to_pydict()
+    for payload in ("not json", json.dumps([1, 2]), json.dumps({"readings": 5})):  # not a dict, or no readings dict
+        for k, v in table.items():
+            v.append(payload if k == "payload" else v[0])
+        table["component_name"][-1], table["method_name"][-1] = "push-state", "Readings"
+    pq.write_table(pa.table(table), path)
+    args = args_for(files, arms=[], sensor="push-state", state_keys=["pusher", "velocity"], action_key="decision")
+    with pytest.raises(SystemExit, match=r"push-state\.velocity\. Present: .*push-state keys: .*decision.*goal.*pusher"):
+        cloud.check_components(args)
