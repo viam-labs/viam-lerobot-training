@@ -299,3 +299,15 @@ def test_vla_smoke_on_gpu(tmp_path, policy, env):
         assert (out / "tokenizer").is_dir() and not (out / "adapter_config.json").exists()
         assert json.loads((out / "config.json").read_text())["dtype"] == "bfloat16"
     assert math.isfinite(json.loads((out / "train_metadata.json").read_text())["final_loss"])
+
+
+def test_groot_prefetches_raw_weights_before_offline_launch(monkeypatch, tmp_path):
+    import huggingface_hub
+
+    fetched = []
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", fetched.append)
+    base = [*DATA, "--policy=groot"]
+    training.check_checkpoint(parse_args(base))
+    training.check_checkpoint(parse_args([*base, "--extra=--policy.base_model_path=org/custom"]))
+    training.check_checkpoint(parse_args([*base, f"--extra=--policy.base_model_path={tmp_path}"]))
+    assert fetched == ["nvidia/GR00T-N1.7-3B", "org/custom"]

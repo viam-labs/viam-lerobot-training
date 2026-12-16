@@ -107,6 +107,16 @@ def checkpoint_config(base: str) -> dict:
 def check_checkpoint(args: argparse.Namespace) -> None:
     """Fail before the slow conversion if the base checkpoint or n_action_steps is unusable."""
     flags = dict(f.partition("=")[::2] for f in train_flags(args, dataset_root="-", output_dir="-", warn=False))
+    if flags.get("--policy.type") == "groot":
+        # GR00T loads NVIDIA's raw checkpoint independently of LeRobot's --pretrained.
+        # The image has its processor and config, but omits the two weight shards.
+        # Warm the same cache the offline ranks use, preserving the portable Hub ID.
+        from huggingface_hub import snapshot_download
+
+        repo = flags.get("--policy.base_model_path") or "nvidia/GR00T-N1.7-3B"
+        if not Path(repo).is_dir():
+            logger.info("Fetching GR00T base weights before offline launch: %s", repo)
+            snapshot_download(repo)
     base = flags.get("--policy.pretrained_path") or flags.get("--policy.path")
     if not base:
         return
@@ -122,7 +132,7 @@ def check_checkpoint(args: argparse.Namespace) -> None:
 
 def child_env(policy: str) -> dict:
     """GR00T trains offline: the container caches all it needs (base model, Cosmos-Reason2 processor
-    files), and online its processor asks the gated Cosmos-Reason2 repo for optional files it lacks,
+    files after preflight), and online its processor asks the gated Cosmos-Reason2 repo for optional files it lacks,
     while jobs have no token. Only the child is offline, so the pre-flight can still fetch a Hub base."""
     return {"HF_HUB_OFFLINE": "1"} if policy == "groot" else {}
 
