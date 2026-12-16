@@ -145,6 +145,9 @@ def check_components(args: argparse.Namespace) -> None:
     }
     method = "EndPosition" if args.action_space == "ee" else "JointPositions"
     expected = [(arm, method) for arm in args.arms] + [(g, "DoCommand") for g in args.grippers]
+    if getattr(args, "input_layout", None) == "g2":
+        from model.g2 import sensors
+        expected = sensors(args)
     if args.action_source != "next_state":
         expected.append((args.action_source, "JointPositions"))
     missing = [c for c in args.cameras if c not in cameras]

@@ -29,6 +29,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         p.add_argument(f"--{name}", type=Path, required=True)
     p.add_argument("--arms", "--arm", dest="arms", type=words, required=True,
                    help="follower arm components, space-separated; concatenated in order")
+    p.add_argument("--input_layout", choices=["standard", "g2"], default="standard")
     p.add_argument("--grippers", type=words, default=[],
                    help="grippers captured with DoCommand: none, or one per arm in the same order")
     p.add_argument("--gripper_key", default="position")
@@ -62,6 +63,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="probability a sample's observation.state is replaced by the dataset mean")
     p.add_argument("--extra", type=shell_words, default=[], help="raw lerobot-train flags; applied last")
     a = p.parse_args(argv)
+    if a.input_layout == "g2":
+        if (len(a.arms), len(a.grippers), len(a.cameras)) != (2, 2, 3):
+            p.error("g2 requires left/right arms, left/right grippers, and head/left/right cameras")
+        if a.action_source != "next_state" or a.action_space != "joints" or a.gripper_open is not None:
+            p.error("g2 uses measured joint actions and jaw/closed gripper readings")
+        if a.fps <= 0 or (a.image_size is not None and (a.image_size < 2 or a.image_size % 2)):
+            p.error("g2 needs positive fps and an even image size")
     if a.checkpoint is None:
         a.checkpoint = "best" if a.policy == "act" else "last"
     if a.early_stop_patience < 0:

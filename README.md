@@ -230,3 +230,15 @@ docker run --rm --platform linux/amd64 --shm-size=2g -v "$PWD":/work -w /work \
 Opt-in GPU smoke tests (`-m gpu`, need a CUDA device and large downloads): `LEROBOT_TEST_SMOLVLA=1` and
 `LEROBOT_TEST_COSMOS3=1` (`policy=cosmos3_edge`) and `LEROBOT_TEST_PI05=1` (pi05 LoRA, through packaging) each turn on a
 2-step run through `model.training.main`.
+
+## AgiBot G2 simulation
+
+Pass `input_layout=g2` to convert the G2's 11 streams directly from a Viam sequence dataset. Use the following argument order. The standard input layout remains the default.
+
+```sh
+--args="input_layout=g2,arms='arm-left arm-right',grippers='gripper-left gripper-right',cameras='camera-mouth camera-left-hand camera-right-hand',fps=10,image_size=224,vcodec=h264,policy=pi05,steps=4,batch_size=1,checkpoint=last,extra='--eval_steps 4 --save_freq 4 --log_freq 1 --num_workers 2'"
+```
+
+Use `policy=groot` for GR00T N1.7. Four steps exercise training and packaging only. The converter uses the common time interval of each sequence, samples nearest readings and fails on missing streams or offsets above 150 ms. It pads RGB images on the left and top to a square, producing head, left_wrist and right_wrist views. The state holds seven left joint angles, left jaw fraction, seven right joint angles, right jaw fraction, five body angles, three head angles, forward speed and yaw rate. JointPositions and AngularVelocity are converted to radians and radians/s. Jaw fraction uses IsHoldingSomething metadata, clamped to [0, 1]. Odometry forward speed uses the Viam Y axis in m/s. Each action is the next measured state within the same episode.
+
+Each sequence becomes one episode. A tag like `stage_ms:2500:Lift the block` replaces the sequence's `cmd:` or `task:` instruction from that offset in milliseconds onward. Give the deployment controller the same channel order, units and padding if evaluating these checkpoints.

@@ -63,6 +63,9 @@ def install_gripper_normalizer(open_value: float, closed_value: float) -> None:
 
 def convert(args: argparse.Namespace, export_dir: Path, dataset_root: Path):
     """Convert the Viam export into a LeRobot v3 dataset at dataset_root (must not exist)."""
+    if args.input_layout == "g2":
+        from model import g2
+        return g2.convert(args, export_dir, dataset_root, DATASET_REPO_ID)
     # Imported here: lerobot must not load before logging is configured (converter's streaming.py).
     from viam_sequence_to_lerobot.convert import ConversionConfig, convert as run
 
