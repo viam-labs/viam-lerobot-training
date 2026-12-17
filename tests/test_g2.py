@@ -83,8 +83,20 @@ def test_relative_target_wrap_and_rotation():
     np.testing.assert_allclose(local[:, :2], [[1, 0], [2, 0]], atol=1e-6)
 
 
+def test_matched_split_groups():
+    seqs = [{"sequence_id": f"{group}-{i}", "tags": [f"match:{group}", f"cmd:{task}"]}
+            for i, task in enumerate(["Stay still.", "Turn left.", "Turn right.", "Move forward."])
+            for group in ("A", "B")]
+    with pytest.raises(ValueError, match="Incomplete"):
+        g2.matched_starts(seqs[:-1])
+    seqs.reverse()
+    refs = g2.matched_starts(seqs)
+    assert [refs[s["sequence_id"]] for s in seqs] == ["A-0"]*4 + ["B-0"]*4
+
+
 @pytest.mark.lerobot
-def test_pose_windows(tmp_path, monkeypatch):
+@pytest.mark.parametrize("matched", [True, False])
+def test_pose_windows(tmp_path, monkeypatch, matched):
     import torch
     from lerobot.datasets.dataset_reader import DatasetReader
     from lerobot.datasets.lerobot_dataset import LeRobotDataset
@@ -94,14 +106,17 @@ def test_pose_windows(tmp_path, monkeypatch):
     root = tmp_path / "ds"
     features = {k: {"dtype": "float32", "shape": (n,), "names": [str(i) for i in range(n)]}
                 for k, n in (("observation.state", 26), ("action", 27), ("base_origin", 3))}
+    if matched:
+        features["matched_index"] = {"dtype": "int64", "shape": (1,), "names": ["index"]}
     ds = LeRobotDataset.create(repo_id="viam/dataset", root=root, fps=10, features=features)
     groups = []
     for step in (.1, .5):
         poses = np.array([[5+i*step, 2, 0] for i in range(5)], dtype=np.float32)
         groups.append(poses)
         for i in range(4):
-            ds.add_frame({"task": "drive", "action": np.r_[np.ones(24, dtype=np.float32), poses[i+1]],
-                          "base_origin": poses[i], "observation.state": np.zeros(26, dtype=np.float32)})
+            reference = {"matched_index": np.array([i], dtype=np.int64)} if matched else {}
+            ds.add_frame({**reference, "task": f"drive {step}", "action": np.r_[np.ones(24, dtype=np.float32), poses[i+1]],
+                          "base_origin": poses[i], "observation.state": np.full(26, step, dtype=np.float32)})
         ds.save_episode()
     ds.finalize()
     g2.pose_stats(root, {"drive": groups}, args)
@@ -115,6 +130,9 @@ def test_pose_windows(tmp_path, monkeypatch):
     np.testing.assert_allclose(b["action"][:, 24], [.1, .2, .2], atol=1e-6)
     assert torch.all(b["action"][:, :24] == 1)
     assert data[4]["action"][2, 24] == pytest.approx(1.5)
+    assert data[4]["task"] == "drive 0.5"
+    assert "matched_index" not in data[4]
+    assert data[4]["observation.state"][0] == pytest.approx(.1 if matched else .5)
     from lerobot.datasets.sampler import EpisodeAwareSampler
     sampled = g2.limit_starts(EpisodeAwareSampler, 2)(
         data.meta.episodes["dataset_from_index"], data.meta.episodes["dataset_to_index"])

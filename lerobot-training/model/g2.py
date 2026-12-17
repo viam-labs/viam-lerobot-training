@@ -117,11 +117,44 @@ def install():
 
     def get_items(self, indices):
         items = read(self, indices)
+        # Decode the very same observation, including video compression, for each
+        # command at a matched start. Targets and labels stay with their own clip.
+        matched = {}
         for item in items:
+            source = item.pop("matched_index", None)
+            if source is not None and source.item() != item["index"].item():
+                matched.setdefault(int(source.item()), []).append(item)
             transform_window(item)
+        if matched:
+            originals = read(self, self._to_relative(list(matched)))
+            for original, copies in zip(originals, matched.values(), strict=True):
+                for item in copies:
+                    item.update({k: v for k, v in original.items() if k.startswith("observation.")})
         return items
 
     DatasetReader.get_items = get_items
+
+
+def matched_starts(sequences):
+    """Keep each complete set together under LeRobot's last-episodes-per-task split."""
+    groups = defaultdict(list)
+    for seq in sequences:
+        tags = seq["tags"] or []
+        name = next((s[6:] for s in tags if s.startswith("match:")), None)
+        groups[name].append(seq)
+    if set(groups) == {None}:
+        return {}
+    expected = {"cmd:Stay still.", "cmd:Move forward.", "cmd:Turn left.", "cmd:Turn right."}
+    sources = {}
+    for name, group in groups.items():
+        labels = [[s for s in seq["tags"] or [] if s.startswith("cmd:")] for seq in group]
+        if not name or len(group) != 4 or any(len(row) != 1 for row in labels) or {row[0] for row in labels} != expected:
+            raise ValueError(f"Incomplete G2 matched start {name}")
+        group.sort(key=lambda seq: "cmd:Stay still." not in seq["tags"])
+        for seq in group:
+            sources[seq["sequence_id"]] = group[0]["sequence_id"]
+    sequences[:] = [seq for name in sorted(groups) for seq in groups[name]]
+    return sources
 
 
 def limit_starts(sampler, count):
@@ -201,15 +234,25 @@ def convert(args, export_dir, root, repo_id):
     sequences = sorted(pq.read_table(export_dir / "sequences.parquet").to_pylist(), key=lambda x: x["start_at"])
     if not sequences:
         raise ValueError("Empty G2 sequence dataset")
+    sources = matched_starts(sequences) if POSE in keys else {}
+    if sources:
+        if not args.start_frames:
+            raise ValueError("Matched G2 starts require --start_frames")
+        features["matched_index"] = {"dtype": "int64", "shape": (1,), "names": ["index"]}
+    offsets = {}
     ds = LeRobotDataset.create(repo_id=repo_id, root=root, robot_type="agibot_g2", fps=args.fps,
                                features=features, streaming_encoding=True, encoder_queue_maxsize=64, encoder_threads=2, **encoder)
     tasks, count = set(), 0
     try:
         for seq in sequences:
             rows = grouped[seq["sequence_id"]]
+            offsets[seq["sequence_id"]] = count
             poses = []
-            for state, action, task, paths, origin in align(seq, rows, keys, args.fps, args.task):
+            for i, (state, action, task, paths, origin) in enumerate(align(seq, rows, keys, args.fps, args.task)):
                 frame = {key: image(path, size) for key, path in zip(views, paths)}
+                if sources:
+                    index = offsets[sources[seq["sequence_id"]]] + i if i < args.start_frames else count
+                    frame["matched_index"] = np.array([index], dtype=np.int64)
                 if origin is not None:
                     if not poses:
                         poses.append(origin)
@@ -220,6 +263,8 @@ def convert(args, export_dir, root, repo_id):
                 tasks.add(task)
                 count += 1
             if poses:
+                if sources and len(poses) <= args.start_frames:
+                    raise ValueError("G2 matched start shorter than --start_frames")
                 episodes[first_task].append(np.stack(poses))
             ds.save_episode()
     finally:
