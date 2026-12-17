@@ -30,6 +30,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--arms", "--arm", dest="arms", type=words, required=True,
                    help="follower arm components, space-separated; concatenated in order")
     p.add_argument("--input_layout", choices=["standard", "g2"], default="standard")
+    p.add_argument("--base_target", choices=["velocity", "relative_pose"], default="velocity")
+    p.add_argument("--start_frames", type=int, default=0,
+                   help="Sample predictions from only the first N frames of each G2 pose demonstration")
     p.add_argument("--grippers", type=words, default=[],
                    help="grippers captured with DoCommand: none, or one per arm in the same order")
     p.add_argument("--gripper_key", default="position")
@@ -63,6 +66,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="probability a sample's observation.state is replaced by the dataset mean")
     p.add_argument("--extra", type=shell_words, default=[], help="raw lerobot-train flags; applied last")
     a = p.parse_args(argv)
+    if a.start_frames < 0 or (a.start_frames and a.base_target != "relative_pose"):
+        p.error("--start_frames must be nonnegative and requires relative_pose")
+    if a.base_target == "relative_pose" and (a.input_layout != "g2" or a.policy not in ("pi05", "groot")):
+        p.error("relative_pose requires the G2 layout and pi05 or groot")
     if a.input_layout == "g2":
         if (len(a.arms), len(a.grippers), len(a.cameras)) != (2, 2, 3):
             p.error("g2 requires left/right arms, left/right grippers, and head/left/right cameras")

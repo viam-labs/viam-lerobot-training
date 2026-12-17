@@ -7,6 +7,8 @@ all without parsing logs. If upstream renames it, the AttributeError below fails
 before training starts.
 """
 
+import os
+
 from lerobot.scripts import lerobot_train
 
 from model import state_aug
@@ -16,6 +18,12 @@ if not hasattr(lerobot_train, "TrackioLogger"):
     raise AttributeError("lerobot_train.TrackioLogger is gone: update model.launch for the new logger seam")
 lerobot_train.TrackioLogger = ViamLogger
 state_aug.install()
+if os.getenv("VIAM_G2_BASE_TARGET") == "relative_pose":
+    from model import g2
+    g2.install()
+    starts = int(os.environ["VIAM_G2_START_FRAMES"])
+    if starts:
+        lerobot_train.EpisodeAwareSampler = g2.limit_starts(lerobot_train.EpisodeAwareSampler, starts)
 
 if __name__ == "__main__":
     lerobot_train.main()

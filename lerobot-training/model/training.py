@@ -191,6 +191,8 @@ def main(argv: list[str] | None = None) -> None:
         # A new session makes the child (accelerate and its workers) a process group we can signal.
         proc = subprocess.Popen(launch_cmd(gpus) + flags, start_new_session=True,
                                 env={**os.environ, "VIAM_METRICS_PATH": str(metrics_path), "PYTHONPATH": pythonpath,
+                                     "VIAM_G2_BASE_TARGET": args.base_target,
+                                     "VIAM_G2_START_FRAMES": str(args.start_frames),
                                      "VIAM_STATE_NOISE_STD": str(args.state_noise_std),
                                      "VIAM_STATE_DROPOUT": str(args.state_dropout), **child_env(args.policy)})
         try:

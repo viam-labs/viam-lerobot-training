@@ -72,3 +72,70 @@ def test_view_padding(tmp_path):
 def test_reject_bad_g2_options(flag):
     with pytest.raises(SystemExit):
         parse_args([*ARGS, flag])
+
+
+def test_relative_target_wrap_and_rotation():
+    poses = np.array([[0., 1., -179.], [0., 2., 179.]])
+    poses[:, 2] = np.deg2rad(poses[:, 2])
+    local = g2.relative(np.array([0, 0, np.deg2rad(179)]), poses)
+    np.testing.assert_allclose(local[:, 2], np.deg2rad([2, 0]), atol=1e-6)
+    local = g2.relative(np.array([0, 0, np.pi/2]), poses)
+    np.testing.assert_allclose(local[:, :2], [[1, 0], [2, 0]], atol=1e-6)
+
+
+@pytest.mark.lerobot
+def test_pose_windows(tmp_path, monkeypatch):
+    import torch
+    from lerobot.datasets.dataset_reader import DatasetReader
+    from lerobot.datasets.lerobot_dataset import LeRobotDataset
+
+    args = parse_args(ARGS + ["--base_target=relative_pose", "--policy=pi05"])
+    assert g2.POSE in g2.sensors(args)
+    root = tmp_path / "ds"
+    features = {k: {"dtype": "float32", "shape": (n,), "names": [str(i) for i in range(n)]}
+                for k, n in (("observation.state", 26), ("action", 27), ("base_origin", 3))}
+    ds = LeRobotDataset.create(repo_id="viam/dataset", root=root, fps=10, features=features)
+    groups = []
+    for step in (.1, .5):
+        poses = np.array([[5+i*step, 2, 0] for i in range(5)], dtype=np.float32)
+        groups.append(poses)
+        for i in range(4):
+            ds.add_frame({"task": "drive", "action": np.r_[np.ones(24, dtype=np.float32), poses[i+1]],
+                          "base_origin": poses[i], "observation.state": np.zeros(26, dtype=np.float32)})
+        ds.save_episode()
+    ds.finalize()
+    g2.pose_stats(root, {"drive": groups}, args)
+    monkeypatch.setattr(DatasetReader, "get_items", DatasetReader.get_items)
+    g2.install()
+    data = LeRobotDataset(repo_id="viam/dataset", root=root, delta_timestamps={"action": [0, .1, .2]})
+    assert data.meta.stats["action"]["max"][24] == pytest.approx(.4, abs=1e-6)
+    a, b = data.__getitems__([0, 2])
+    assert "base_origin" not in a
+    np.testing.assert_allclose(a["action"][:, 24], [.1, .2, .3], atol=1e-6)
+    np.testing.assert_allclose(b["action"][:, 24], [.1, .2, .2], atol=1e-6)
+    assert torch.all(b["action"][:, :24] == 1)
+    assert data[4]["action"][2, 24] == pytest.approx(1.5)
+    from lerobot.datasets.sampler import EpisodeAwareSampler
+    sampled = g2.limit_starts(EpisodeAwareSampler, 2)(
+        data.meta.episodes["dataset_from_index"], data.meta.episodes["dataset_to_index"])
+    assert list(sampled) == [0, 1, 4, 5]
+
+
+def test_sim_pose_alignment_and_units():
+    args = parse_args(ARGS + ["--base_target=relative_pose", "--policy=groot"])
+    keys = g2.sensors(args) + [(camera, "GetImages") for camera in args.cameras]
+    start = datetime(2026, 12, 17, tzinfo=timezone.utc)
+    streams = {key: [] for key in keys}
+    for i in range(3):
+        values = [*({"positions": {"values": [0]*n}} for n in (7, 7, 5, 3)),
+                  *[{"meta": {"jaw": 0, "closed": 1}}]*2, {"linear_velocity": {"y": .1}},
+                  {"angular_velocity": {"z": 0}},
+                  {"docommand_output": {"pose": {"x": -100*i, "y": 50, "theta": 90}}},
+                  "head", "left", "right"]
+        for key, value in zip(keys, values, strict=True):
+            streams[key].append((start + timedelta(milliseconds=100*i), value))
+    seq = {"sequence_id": "test", "tags": ["cmd:forward"], "start_at": start}
+    state, target, _, views, origin = next(g2.align(seq, streams, keys, 10, None))
+    assert state.shape == (26,) and target.shape == (27,)
+    assert views == ["head", "left", "right"]
+    np.testing.assert_allclose(g2.relative(origin, target[24:]), [.1, 0, 0], atol=1e-6)
