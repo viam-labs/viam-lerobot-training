@@ -14,7 +14,8 @@ def test_relative_target_wrap_and_rotation():
 
 
 @pytest.mark.lerobot
-def test_pose_windows_use_lerobot_split_and_exclude_padding(tmp_path, monkeypatch):
+@pytest.mark.parametrize("joints", [2, 24])
+def test_pose_windows_use_lerobot_split_and_exclude_padding(tmp_path, monkeypatch, joints):
     import torch
     from lerobot.configs.default import DatasetConfig
     from lerobot.configs.train import TrainPipelineConfig
@@ -22,7 +23,7 @@ def test_pose_windows_use_lerobot_split_and_exclude_padding(tmp_path, monkeypatc
     from lerobot.policies.pi05.configuration_pi05 import PI05Config
 
     features = {k: {"dtype": "float32", "shape": (n,), "names": [str(i) for i in range(n)]}
-                for k, n in (("observation.state", 26), ("action", 27), ("base_origin", 3))}
+                for k, n in (("observation.state", joints+2), ("action", joints+3), ("base_origin", 3))}
     root = tmp_path / "ds"
     ds = LeRobotDataset.create(repo_id="viam/dataset", root=root, fps=10, features=features)
     # LeRobot stores an unordered set of tasks per episode. Force "lift" first in the
@@ -36,8 +37,8 @@ def test_pose_windows_use_lerobot_split_and_exclude_padding(tmp_path, monkeypatc
     for step, task in [(.1, "reach left"), (.2, "reach right"), (.5, "reach left")]:
         poses = np.array([[5+i*step, 2, 0] for i in range(5)], dtype=np.float32)
         for i in range(4):
-            ds.add_frame({"task": task if i < 2 else "lift", "action": np.r_[np.ones(24, dtype=np.float32), poses[i+1]],
-                          "base_origin": poses[i], "observation.state": np.full(26, step, dtype=np.float32)})
+            ds.add_frame({"task": task if i < 2 else "lift", "action": np.r_[np.ones(joints, dtype=np.float32), poses[i+1]],
+                          "base_origin": poses[i], "observation.state": np.full(joints+2, step, dtype=np.float32)})
         ds.save_episode()
     ds.finalize()
     cfg = TrainPipelineConfig(dataset=DatasetConfig(repo_id="viam/dataset", root=str(root), eval_split=.1),

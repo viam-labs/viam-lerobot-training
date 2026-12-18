@@ -68,23 +68,23 @@ def convert(args: argparse.Namespace, export_dir: Path, dataset_root: Path):
 
     if args.gripper_open is not None:
         install_gripper_normalizer(args.gripper_open, args.gripper_closed)
-    if args.input_layout == "g2":
-        from model.g2 import capture_layout
-        inputs = dict(layout=capture_layout(args), tolerance_s=.15)
+    if args.layout is not None:
+        inputs = dict(layout=args.layout)
     else:
         inputs = dict(camera_components=tuple(args.cameras), arm_components=tuple(args.arms),
                       grippers=tuple(args.grippers), gripper_key=args.gripper_key, action_space=args.action_space,
                       action_arm=None if args.action_source == "next_state" else args.action_source)
     return run(ConversionConfig(
         export_dir=export_dir, output_root=dataset_root, repo_id=DATASET_REPO_ID, task=args.task or None,
-        fps=args.fps, vcodec=args.vcodec, workers=args.workers, **image_args(args), **inputs,
+        fps=args.fps, tolerance_s=args.tolerance_s, vcodec=args.vcodec, workers=args.workers,
+        **image_args(args), **inputs,
     ))
 
 
 def image_args(args: argparse.Namespace) -> dict:
-    """GR00T stacks cameras and G2 uses square views for both policies. Pad each to
+    """GR00T stacks cameras, so it always needs square views. Optionally pad other policies to
     image_size x image_size (224 unless set). Deploy it with the controller's image_fit "pad"."""
-    if args.policy != "groot" and args.input_layout != "g2":
+    if args.policy != "groot" and not args.image_pad:
         return {"image_size": args.image_size}
     return {"image_size": args.image_size or 224, "image_pad": True}
 
@@ -191,7 +191,7 @@ def main(argv: list[str] | None = None) -> None:
         # A new session makes the child (accelerate and its workers) a process group we can signal.
         proc = subprocess.Popen(launch_cmd(gpus) + flags, start_new_session=True,
                                 env={**os.environ, "VIAM_METRICS_PATH": str(metrics_path), "PYTHONPATH": pythonpath,
-                                     "VIAM_G2_BASE_TARGET": args.base_target,
+                                     "VIAM_BASE_TARGET": args.base_target,
                                      "VIAM_STATE_NOISE_STD": str(args.state_noise_std),
                                      "VIAM_STATE_DROPOUT": str(args.state_dropout), **child_env(args.policy)})
         try:
@@ -223,7 +223,8 @@ def main(argv: list[str] | None = None) -> None:
     (out / METRICS_FILE).write_text(json.dumps(model_metrics(rows)))
     meta = {
         "policy": args.policy, "pretrained": args.pretrained_ref, "flags": flags, **summarize(rows),
-        "input_layout": args.input_layout, "base_target": args.base_target if args.input_layout == "g2" else None,
+        "input_layout": "custom" if args.layout else "standard",
+        "base_target": args.base_target if args.layout else None,
         "episodes": summary.episodes_written, "frames": summary.frames_written,
         "skipped_sequences": len(summary.skipped), "tasks": sorted(summary.tasks_written),
         "device": "cuda" if gpus else "cpu", "gpus": gpus,

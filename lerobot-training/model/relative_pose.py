@@ -18,8 +18,8 @@ def transform_window(item):
 
     origin = item.pop("base_origin").numpy()
     action = item["action"].clone()
-    if action.ndim != 2 or action.shape[1] != 27:
-        raise ValueError(f"Expected a G2 action window, got {action.shape}")
+    if action.ndim != 2 or action.shape[1] < 3:
+        raise ValueError(f"Expected an action window with a trailing planar pose, got {action.shape}")
     action[:, -3:] = torch.from_numpy(relative(origin, action[:, -3:].numpy()))
     item["action"] = action
     return item

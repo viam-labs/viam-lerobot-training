@@ -143,15 +143,16 @@ def check_components(args: argparse.Namespace) -> None:
             args.tabular_data_file, columns=["component_name", "method_name"]
         ).to_pylist()
     }
-    if getattr(args, "input_layout", None) == "g2":
-        from model.g2 import capture_layout
-        expected = capture_layout(args).streams
+    if getattr(args, "layout", None) is not None:
+        expected = args.layout.streams
+        views = args.layout.cameras.values()
     else:
+        views = args.cameras
         method = "EndPosition" if args.action_space == "ee" else "JointPositions"
         expected = [(arm, method) for arm in args.arms] + [(g, "DoCommand") for g in args.grippers]
     if args.action_source != "next_state":
         expected.append((args.action_source, "JointPositions"))
-    missing = [c for c in args.cameras if c not in cameras]
+    missing = [c for c in views if c not in cameras]
     missing += [component for component, method in expected if (component, method) not in readings]
     if missing:
         present = sorted({f"{c} (GetImages)" for c in cameras} | {f"{c} ({m})" for c, m in readings})

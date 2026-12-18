@@ -32,7 +32,8 @@ running locally or building and uploading your own copy.
 
 ## 1. Record demonstrations
 
-Configure the [capture control sensor](https://docs.viam.com/data/capture-sync/capture-on-demand/) with:
+For custom sensors or action vectors, see [custom layouts](#custom-layouts). For the standard layout,
+configure the [capture control sensor](https://docs.viam.com/data/capture-sync/capture-on-demand/) with:
 - each camera on `GetImages`;
 - the follower arm on `JointPositions`;
 - optionally one gripper on `DoCommand`, with a fixed `docommand_input` whose response holds its position as a number (under `position` unless you set `gripper_key`). The value is trained on unscaled unless you pass `gripper_open` / `gripper_closed` (below);
@@ -50,16 +51,19 @@ policy that follows whichever instruction it is given; ACT and diffusion ignore 
 
 | arg | default | meaning |
 |---|---|---|
-| `input_layout` | `standard` | use `g2` for [AgiBot G2 simulation](#agibot-g2-simulation) |
-| `base_target` | `velocity` | G2 base action, either velocity or `relative_pose` (π0.5 and GR00T) |
-| `arms` (alias `arm`) | required | one or more follower arms, space-separated |
-| `grippers` | unset | none, or one per arm in the same order, captured with `DoCommand` (G2 uses `IsHoldingSomething`) |
+| `layout` | unset | local path to a [custom layout](#custom-layouts) JSON file |
+| `layout_b64` | unset | same JSON encoded for a Viam job, mutually exclusive with `layout` |
+| `base_target` | `as_recorded` | optional `relative_pose` transform for planar base targets with π0.5 and GR00T |
+| `tolerance_s` | `0.05` | maximum time offset in seconds for matching captured readings |
+| `image_pad` | `false` | pad to a square of `image_size` pixels (default 224 when padding). GR00T always pads |
+| `arms` (alias `arm`) | standard layout only, required | one or more follower arms, space-separated |
+| `grippers` | unset | none, or one per arm in the same order, captured with `DoCommand` |
 | `gripper_key` | `position` | numeric field of the gripper's `DoCommand` response |
 | `gripper_open`, `gripper_closed` | unset | the gripper's raw reading fully open / fully closed (both, with `grippers`). State and action become 0 = open ... 1 = closed (clamped), what `vla:controller`'s `do_command` gripper feeds the policy. Without them the raw value is trained and the controller's scale won't match |
 | `action_space` | `joints` | `ee` trains on the absolute end-effector pose plus gripper (needs `EndPosition` captured; not with a leader `action_source`) |
-| `cameras` | required | space-separated camera components; the first is the frame clock for the standard layout |
+| `cameras` | standard layout only, required | space-separated camera components; the first is the frame clock for the standard layout |
 | `action_source` | `next_state` | or a leader arm component whose `JointPositions` is the action (one arm, arm-only: not with a gripper) |
-| `fps` | `10` | match capture `frequency_hz` for standard datasets, or choose the resampling rate for G2 |
+| `fps` | `10` | match capture `frequency_hz` for standard datasets, or choose the resampling rate for custom layouts |
 | `image_size` | unset | downscale the longest image side. `224` makes jobs much faster |
 | `vcodec` | `auto` | `auto` uses the first hardware encoder that works on the machine, else software |
 | `workers` | half the cores with `image_size` | conversion processes; otherwise the converter's choice |
@@ -233,30 +237,55 @@ Opt-in GPU smoke tests (`-m gpu`, need a CUDA device and large downloads): `LERO
 `LEROBOT_TEST_COSMOS3=1` (`policy=cosmos3_edge`) and `LEROBOT_TEST_PI05=1` (pi05 LoRA, through packaging) each turn on a
 2-step run through `model.training.main`.
 
-## AgiBot G2 simulation
+## Custom layouts
 
-For G2, [build the container](#4-build-and-register-your-own-container) and
-[upload the script](#5-upload-your-own-copy-and-train) from this revision. The quick-start
-image `0.3.0-1` includes converter v0.2.0, which only supports the standard layout.
+Use a [converter layout](https://github.com/viam-labs/viam-sequence-to-lerobot/blob/336635d/README.md#custom-capture-layouts)
+when the state includes extra sensors or the action has a different width. This needs the
+[container](#4-build-and-register-your-own-container) and [script](#5-upload-your-own-copy-and-train)
+from this revision. The quick-start image contains an older converter.
 
-The [G2 preset](lerobot-training/model/g2.py) supplies the component mapping, units and channel
-order to the converter’s configurable layout. It samples at `fps` with a 150 ms tolerance.
-Capture `JointPositions` on both arms, `body` and `head`, `IsHoldingSomething` on both
-grippers (with `meta.jaw` and `meta.closed`), and `LinearVelocity` and `AngularVelocity`
-on `odometry`. Use `GetImages` on each camera.
-List arms and grippers left then right, and cameras head, left wrist, right wrist. This four-step
-smoke test exercises π0.5 training and packaging. Use `policy=groot` for GR00T N1.7.
+For example, save the following as `layout.json` to observe a camera mount's pan, tilt
+and range while predicting only pan and tilt. Use the component names and payload paths
+from your own captures. The order of the fields determines the order of the channels.
 
-```sh
---args="input_layout=g2,arms='arm-left arm-right',grippers='gripper-left gripper-right',cameras='camera-mouth camera-left-hand camera-right-hand',fps=10,image_size=224,vcodec=h264,policy=pi05,steps=4,batch_size=1,checkpoint=last,extra='--eval_steps 4 --save_freq 4 --log_freq 1 --num_workers 2'"
+```json
+{
+  "cameras": {"front": "overhead"},
+  "state": [
+    {"component": "ptz", "method": "Readings", "path": "readings.pan", "names": ["pan"]},
+    {"component": "ptz", "method": "Readings", "path": "readings.tilt", "names": ["tilt"]},
+    {"component": "ptz", "method": "Readings", "path": "readings.distance", "names": ["distance"]}
+  ],
+  "action": [
+    {"component": "ptz", "method": "Readings", "path": "readings.pan", "names": ["pan"]},
+    {"component": "ptz", "method": "Readings", "path": "readings.tilt", "names": ["tilt"]}
+  ]
+}
 ```
 
-The converter pads all views to a square (224 pixels by default). The 26-value state includes
-base speed and yaw rate. By default the next measured state supplies each action.
+For a [local run](#3-run-locally), use `--layout=layout.json` in place of the component
+flags. The trainer checks all referenced streams before staging images. Omit the standard
+arm, camera, gripper and action mapping options. To use the same layout with the Viam CLI,
+encode the file as unpadded URL-safe Base64 so commas and equals signs in JSON cannot
+split the argument.
 
-For sequences that also capture `base / DoCommand` with `get_true_pose`, add `base_target=relative_pose`
-to the same argument list. The 24 joint and jaw targets stay absolute. The last three action values
-are forward and left displacement in meters and counterclockwise yaw in radians, all relative to the
-observation at the start of the prediction window. The training script computes base normalization
-statistics from the training split and applies them to both splits. Leave LeRobot's
-`policy.use_relative_actions` disabled and use a controller that accepts 27-value pose actions.
+```sh
+LAYOUT=$(python3 -c 'import base64, pathlib; print(base64.urlsafe_b64encode(pathlib.Path("layout.json").read_bytes()).decode().rstrip("="))')
+viam train submit custom from-registry --dataset-id=<dataset-id> --org-id=<org-id> \
+  --model-name=<name> --model-version=1 --version=1 \
+  --script-name=<org-id>:lerobot-training --container-id=<container-id> \
+  --args="layout_b64=$LAYOUT,fps=10,image_size=224,image_pad=true,policy=act"
+```
+
+### Relative planar base targets
+
+For π0.5 or GR00T, `base_target=relative_pose` requires an extra feature named
+`base_origin` with channels `x, y, yaw` and three trailing action channels named
+`base.dx, base.dy, base.dyaw`. Map both groups to the same world pose fields in
+meters and counterclockwise radians. The converter samples the origin at the current
+tick and each target at the next tick. The trainer expresses every future target in
+the frame of the first observation in the window and preserves all preceding action
+channels. It fits base statistics on the training split and applies them to both splits.
+
+Keep `policy.use_relative_actions` disabled and use a controller that understands the
+resulting forward, left and yaw displacements. This mode requires a map-style dataset.

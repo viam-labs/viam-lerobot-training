@@ -109,29 +109,3 @@ def test_large_shm_adds_nothing(monkeypatch, tmp_path):
     monkeypatch.setattr(cloud, "SHM", tmp_path)
     monkeypatch.setattr(cloud.shutil, "disk_usage", lambda p: type("U", (), {"total": 2 << 30})())
     assert cloud.shm_workers() == []
-
-
-@pytest.mark.lerobot
-def test_g2_preflight_checks_pose_only_for_relative_targets(tmp_path):
-    from model.g2 import capture_layout
-
-    files = local_files(build_export(tmp_path, [CAM, "lw", "rw"]))
-    args = args_for(files, input_layout="g2", base_target="velocity")
-    args.cameras = [CAM, "lw", "rw"]
-    args.arms, args.grippers = ["left", "right"], ["L", "R"]
-    rows = [{"component_name": c, "method_name": m} for c, m in capture_layout(args).streams]
-    pq.write_table(pa.Table.from_pylist(rows), files["tabular_data_file"])
-    cloud.check_components(args)
-    args.base_target = "relative_pose"
-    with pytest.raises(SystemExit, match="export: base"):
-        cloud.check_components(args)
-
-
-def test_g2_preflight_on_old_image(monkeypatch, tmp_path):
-    import sys
-
-    monkeypatch.setitem(sys.modules, "viam_sequence_to_lerobot.layout", None)
-    files = local_files(build_export(tmp_path, [CAM]))
-    cloud.check_components(args_for(files))
-    with pytest.raises(SystemExit, match="training image with configurable capture layouts"):
-        cloud.check_components(args_for(files, input_layout="g2"))
