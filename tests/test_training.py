@@ -301,6 +301,7 @@ def test_vla_smoke_on_gpu(tmp_path, policy, env):
     assert math.isfinite(json.loads((out / "train_metadata.json").read_text())["final_loss"])
 
 
+@pytest.mark.lerobot
 def test_groot_prefetches_raw_weights_before_offline_launch(monkeypatch, tmp_path):
     import huggingface_hub
 
@@ -311,3 +312,17 @@ def test_groot_prefetches_raw_weights_before_offline_launch(monkeypatch, tmp_pat
     training.check_checkpoint(parse_args([*base, "--extra=--policy.base_model_path=org/custom"]))
     training.check_checkpoint(parse_args([*base, f"--extra=--policy.base_model_path={tmp_path}"]))
     assert fetched == ["nvidia/GR00T-N1.7-3B", "org/custom"]
+
+
+@pytest.mark.lerobot
+@pytest.mark.parametrize("target", ["velocity", "relative_pose"])
+def test_g2_delegates_layout_and_padding_to_converter(monkeypatch, tmp_path, target):
+    import viam_sequence_to_lerobot.convert as conv
+
+    seen = []
+    monkeypatch.setattr(conv, "convert", seen.append)
+    args = parse_args([*DATA, "--input_layout=g2", "--arms=left right", "--grippers=L R", "--cameras=mouth lw rw",
+                       "--policy=pi05", f"--base_target={target}"])
+    training.convert(args, tmp_path / "export", tmp_path / "ds")
+    assert seen[0].input_layout == "g2" and seen[0].base_target == target
+    assert seen[0].image_size == 224 and seen[0].image_pad

@@ -19,11 +19,9 @@ if not hasattr(lerobot_train, "TrackioLogger"):
 lerobot_train.TrackioLogger = ViamLogger
 state_aug.install()
 if os.getenv("VIAM_G2_BASE_TARGET") == "relative_pose":
-    from model import g2
-    g2.install()
-    starts = int(os.environ["VIAM_G2_START_FRAMES"])
-    if starts:
-        lerobot_train.EpisodeAwareSampler = g2.limit_starts(lerobot_train.EpisodeAwareSampler, starts)
+    from model.relative_pose import make_train_eval_datasets
+
+    lerobot_train.make_train_eval_datasets = make_train_eval_datasets
 
 if __name__ == "__main__":
     lerobot_train.main()

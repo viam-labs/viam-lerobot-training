@@ -143,11 +143,18 @@ def check_components(args: argparse.Namespace) -> None:
             args.tabular_data_file, columns=["component_name", "method_name"]
         ).to_pylist()
     }
-    method = "EndPosition" if args.action_space == "ee" else "JointPositions"
-    expected = [(arm, method) for arm in args.arms] + [(g, "DoCommand") for g in args.grippers]
     if getattr(args, "input_layout", None) == "g2":
-        from model.g2 import sensors
-        expected = sensors(args)
+        try:
+            from viam_sequence_to_lerobot.g2 import sensors
+        except ModuleNotFoundError as exc:
+            if exc.name != "viam_sequence_to_lerobot.g2":
+                raise
+            raise SystemExit("input_layout=g2 requires a training image with G2 support in viam-sequence-to-lerobot") from exc
+
+        expected = sensors(args.arms, args.grippers, args.base_target)
+    else:
+        method = "EndPosition" if args.action_space == "ee" else "JointPositions"
+        expected = [(arm, method) for arm in args.arms] + [(g, "DoCommand") for g in args.grippers]
     if args.action_source != "next_state":
         expected.append((args.action_source, "JointPositions"))
     missing = [c for c in args.cameras if c not in cameras]

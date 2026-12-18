@@ -50,14 +50,16 @@ policy that follows whichever instruction it is given; ACT and diffusion ignore 
 
 | arg | default | meaning |
 |---|---|---|
+| `input_layout` | `standard` | use `g2` for [AgiBot G2 simulation](#agibot-g2-simulation) |
+| `base_target` | `velocity` | G2 base action, either velocity or `relative_pose` (π0.5 and GR00T) |
 | `arms` (alias `arm`) | required | one or more follower arms, space-separated |
-| `grippers` | unset | none, or one per arm in the same order, captured with `DoCommand` |
+| `grippers` | unset | none, or one per arm in the same order, captured with `DoCommand` (G2 uses `IsHoldingSomething`) |
 | `gripper_key` | `position` | numeric field of the gripper's `DoCommand` response |
 | `gripper_open`, `gripper_closed` | unset | the gripper's raw reading fully open / fully closed (both, with `grippers`). State and action become 0 = open ... 1 = closed (clamped), what `vla:controller`'s `do_command` gripper feeds the policy. Without them the raw value is trained and the controller's scale won't match |
 | `action_space` | `joints` | `ee` trains on the absolute end-effector pose plus gripper (needs `EndPosition` captured; not with a leader `action_source`) |
-| `cameras` | required | space-separated camera components; the first is the frame clock |
+| `cameras` | required | space-separated camera components; the first is the frame clock for the standard layout |
 | `action_source` | `next_state` | or a leader arm component whose `JointPositions` is the action (one arm, arm-only: not with a gripper) |
-| `fps` | `10` | must match the capture `frequency_hz` |
+| `fps` | `10` | match capture `frequency_hz` for standard datasets, or choose the resampling rate for G2 |
 | `image_size` | unset | downscale the longest image side. `224` makes jobs much faster |
 | `vcodec` | `auto` | `auto` uses the first hardware encoder that works on the machine, else software |
 | `workers` | half the cores with `image_size` | conversion processes; otherwise the converter's choice |
@@ -233,18 +235,20 @@ Opt-in GPU smoke tests (`-m gpu`, need a CUDA device and large downloads): `LERO
 
 ## AgiBot G2 simulation
 
-Pass `input_layout=g2` to convert the G2's 11 streams directly from a Viam sequence dataset. Use the following argument order. The standard input layout remains the default.
+Use the G2 layout in [viam-sequence-to-lerobot](https://github.com/viam-labs/viam-sequence-to-lerobot).
+List arms and grippers left then right, and cameras head, left wrist, right wrist. This four-step
+smoke test exercises π0.5 training and packaging. Use `policy=groot` for GR00T N1.7.
 
 ```sh
 --args="input_layout=g2,arms='arm-left arm-right',grippers='gripper-left gripper-right',cameras='camera-mouth camera-left-hand camera-right-hand',fps=10,image_size=224,vcodec=h264,policy=pi05,steps=4,batch_size=1,checkpoint=last,extra='--eval_steps 4 --save_freq 4 --log_freq 1 --num_workers 2'"
 ```
 
-Use `policy=groot` for GR00T N1.7. Four steps exercise training and packaging only. The converter uses the common time interval of each sequence, samples nearest readings and fails on missing streams or offsets above 150 ms. It pads RGB images on the left and top to a square, producing head, left_wrist and right_wrist views. The state holds seven left joint angles, left jaw fraction, seven right joint angles, right jaw fraction, five body angles, three head angles, forward speed and yaw rate. JointPositions and AngularVelocity are converted to radians and radians/s. Jaw fraction uses IsHoldingSomething metadata, clamped to [0, 1]. Odometry forward speed uses the Viam Y axis in m/s. Each action is the next measured state within the same episode.
+The converter pads all views to a square (224 pixels by default). The 26-value state includes
+base speed and yaw rate. By default the next measured state supplies each action.
 
-Each sequence becomes one episode. A tag like `stage_ms:2500:Lift the block` replaces the sequence's `cmd:` or `task:` instruction from that offset in milliseconds onward. Give the deployment controller the same channel order, units and padding if evaluating these checkpoints.
-
-For new pose captures, add `--args=base_target=relative_pose`. This requires the twelfth stream, `base / DoCommand` with `get_true_pose`. Observations still have 26 channels. Each 27-channel action keeps the 24 absolute joint and jaw targets, then specifies forward meters, left meters and counterclockwise radians from the observation frame. The training reader rotates all future poses into that frame before normalization. The temporary dataset contains world coordinates and an origin column for this transform. Use the packaged policy with a pose-aware controller and leave LeRobot's global relative action setting off.
-
-For one-command demonstrations that start at rest, `--args=start_frames=6` samples prediction origins in the first six frames per training episode while retaining the full future horizon. The default uses all prediction origins. Evaluation uses the full held-out episodes.
-
-To contrast commands from one starting observation, tag four base sequences with the same `match:<id>` and one of `cmd:Stay still.`, `cmd:Move forward.`, `cmd:Turn left.`, or `cmd:Turn right.`. Only use this on base-relative demonstrations with stationary starts and a compatible posture and scene. For the first `start_frames` prediction origins, the reader supplies the decoded images and state from the corresponding stationary frame. Each action window still uses its own measured starting pose and future targets. This is an observation substitution during training, not a change to captured data. Groups sort by ID, so use lexically last IDs for held-out locations. LeRobot reserves the last fraction of groups for each command.
+For sequences that also capture `base / DoCommand` with `get_true_pose`, add `base_target=relative_pose`
+to the same argument list. The 24 joint and jaw targets stay absolute. The last three action values
+are forward and left displacement in meters and counterclockwise yaw in radians, all relative to the
+observation at the start of the prediction window. The training script computes base normalization
+statistics from the training split and applies them to both splits. Leave LeRobot's
+`policy.use_relative_actions` disabled and use a controller that accepts 27-value pose actions.
