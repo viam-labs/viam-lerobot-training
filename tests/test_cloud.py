@@ -113,12 +113,13 @@ def test_large_shm_adds_nothing(monkeypatch, tmp_path):
 
 @pytest.mark.lerobot
 def test_g2_preflight_checks_pose_only_for_relative_targets(tmp_path):
-    from viam_sequence_to_lerobot.g2 import sensors
+    from model.g2 import capture_layout
 
-    files = local_files(build_export(tmp_path, [CAM]))
+    files = local_files(build_export(tmp_path, [CAM, "lw", "rw"]))
     args = args_for(files, input_layout="g2", base_target="velocity")
+    args.cameras = [CAM, "lw", "rw"]
     args.arms, args.grippers = ["left", "right"], ["L", "R"]
-    rows = [{"component_name": c, "method_name": m} for c, m in sensors(args.arms, args.grippers, args.base_target)]
+    rows = [{"component_name": c, "method_name": m} for c, m in capture_layout(args).streams]
     pq.write_table(pa.Table.from_pylist(rows), files["tabular_data_file"])
     cloud.check_components(args)
     args.base_target = "relative_pose"
@@ -129,8 +130,8 @@ def test_g2_preflight_checks_pose_only_for_relative_targets(tmp_path):
 def test_g2_preflight_on_old_image(monkeypatch, tmp_path):
     import sys
 
-    monkeypatch.setitem(sys.modules, "viam_sequence_to_lerobot.g2", None)
+    monkeypatch.setitem(sys.modules, "viam_sequence_to_lerobot.layout", None)
     files = local_files(build_export(tmp_path, [CAM]))
     cloud.check_components(args_for(files))
-    with pytest.raises(SystemExit, match="training image with G2 support"):
+    with pytest.raises(SystemExit, match="training image with configurable capture layouts"):
         cloud.check_components(args_for(files, input_layout="g2"))

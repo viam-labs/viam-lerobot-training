@@ -69,7 +69,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     if a.input_layout == "g2":
         if (len(a.arms), len(a.grippers), len(a.cameras)) != (2, 2, 3):
             p.error("g2 requires left/right arms, left/right grippers, and head/left/right cameras")
-        if a.action_source != "next_state" or a.action_space != "joints" or a.gripper_open is not None:
+        if set(a.arms) & {"body", "head"}:
+            p.error("g2 reserves body and head for the torso and head joints")
+        if (a.action_source != "next_state" or a.action_space != "joints" or a.gripper_open is not None
+                or a.gripper_key != "position"):
             p.error("g2 uses measured joint actions and jaw/closed gripper readings")
         if a.fps <= 0 or (a.image_size is not None and (a.image_size < 2 or a.image_size % 2)):
             p.error("g2 needs positive fps and an even image size")

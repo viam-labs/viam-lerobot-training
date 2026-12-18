@@ -239,7 +239,11 @@ For G2, [build the container](#4-build-and-register-your-own-container) and
 [upload the script](#5-upload-your-own-copy-and-train) from this revision. The quick-start
 image `0.3.0-1` includes converter v0.2.0, which only supports the standard layout.
 
-Use the G2 layout in [viam-sequence-to-lerobot](https://github.com/viam-labs/viam-sequence-to-lerobot).
+The [G2 preset](lerobot-training/model/g2.py) supplies the component mapping, units and channel
+order to the converter’s configurable layout. It samples at `fps` with a 150 ms tolerance.
+Capture `JointPositions` on both arms, `body` and `head`, `IsHoldingSomething` on both
+grippers (with `meta.jaw` and `meta.closed`), and `LinearVelocity` and `AngularVelocity`
+on `odometry`. Use `GetImages` on each camera.
 List arms and grippers left then right, and cameras head, left wrist, right wrist. This four-step
 smoke test exercises π0.5 training and packaging. Use `policy=groot` for GR00T N1.7.
 

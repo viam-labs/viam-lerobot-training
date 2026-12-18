@@ -144,14 +144,8 @@ def check_components(args: argparse.Namespace) -> None:
         ).to_pylist()
     }
     if getattr(args, "input_layout", None) == "g2":
-        try:
-            from viam_sequence_to_lerobot.g2 import sensors
-        except ModuleNotFoundError as exc:
-            if exc.name != "viam_sequence_to_lerobot.g2":
-                raise
-            raise SystemExit("input_layout=g2 requires a training image with G2 support in viam-sequence-to-lerobot") from exc
-
-        expected = sensors(args.arms, args.grippers, args.base_target)
+        from model.g2 import capture_layout
+        expected = capture_layout(args).streams
     else:
         method = "EndPosition" if args.action_space == "ee" else "JointPositions"
         expected = [(arm, method) for arm in args.arms] + [(g, "DoCommand") for g in args.grippers]

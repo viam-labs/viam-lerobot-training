@@ -68,15 +68,16 @@ def convert(args: argparse.Namespace, export_dir: Path, dataset_root: Path):
 
     if args.gripper_open is not None:
         install_gripper_normalizer(args.gripper_open, args.gripper_closed)
-    # The standard layout also works on containers with the older converter.
-    layout = {"input_layout": args.input_layout, "base_target": args.base_target} if args.input_layout == "g2" else {}
+    if args.input_layout == "g2":
+        from model.g2 import capture_layout
+        inputs = dict(layout=capture_layout(args), tolerance_s=.15)
+    else:
+        inputs = dict(camera_components=tuple(args.cameras), arm_components=tuple(args.arms),
+                      grippers=tuple(args.grippers), gripper_key=args.gripper_key, action_space=args.action_space,
+                      action_arm=None if args.action_source == "next_state" else args.action_source)
     return run(ConversionConfig(
-        export_dir=export_dir, output_root=dataset_root, repo_id=DATASET_REPO_ID,
-        task=args.task or None, camera_components=tuple(args.cameras), arm_components=tuple(args.arms),
-        grippers=tuple(args.grippers), gripper_key=args.gripper_key,
-        action_space=args.action_space,
-        action_arm=None if args.action_source == "next_state" else args.action_source,
-        fps=args.fps, vcodec=args.vcodec, workers=args.workers, **image_args(args), **layout,
+        export_dir=export_dir, output_root=dataset_root, repo_id=DATASET_REPO_ID, task=args.task or None,
+        fps=args.fps, vcodec=args.vcodec, workers=args.workers, **image_args(args), **inputs,
     ))
 
 

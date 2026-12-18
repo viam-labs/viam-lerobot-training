@@ -8,7 +8,7 @@ FROM nvidia/cuda:12.8.1-base-ubuntu24.04
 
 ARG LEROBOT_REF=02655292cdadd7dd2f8fc5daa31a7437b44354ee
 # Pin the same converter revision as requirements-lerobot.txt.
-ARG CONVERTER_REF=3dfd9367afe80a7a085004a790e9948acb6a3599
+ARG CONVERTER_REF=336635d782d4df4dbc824b846043731b340e60c6
 
 # torchcodec's cu128 build dlopens libpython3.12 and NPP (libnppicc.so.12), which torch doesn't ship.
 # NVIDIA_DISABLE_REQUIRE: skip the base image's driver-branch check; torch bundles its CUDA runtime.
