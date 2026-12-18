@@ -159,8 +159,8 @@ viam train containers register --uri=docker.io/<user>/viam-lerobot-training:<ver
   --description="LeRobot 02655292c training" --org-id=<org-id>
 ```
 
-Override `--build-arg LEROBOT_REF=<commit>` or `CONVERTER_REF=<tag>` to change the pinned LeRobot commit or
-`viam-sequence-to-lerobot` release. The Docker Hub repo must be public. Never re-push a tag that's already registered; bump `<n>` instead.
+Override `--build-arg LEROBOT_REF=<commit>` or `--build-arg CONVERTER_REF=<commit-or-tag>` to change the pinned
+LeRobot or `viam-sequence-to-lerobot` revision. The Docker Hub repo must be public. Never re-push a tag that's already registered; bump `<n>` instead.
 
 Building needs a Hugging Face token (from `hf auth login`) whose account has accepted the terms of
 `google/paligemma-3b-pt-224`; the image redistributes that tokenizer under the Gemma Terms of Use,
@@ -234,6 +234,10 @@ Opt-in GPU smoke tests (`-m gpu`, need a CUDA device and large downloads): `LERO
 2-step run through `model.training.main`.
 
 ## AgiBot G2 simulation
+
+For G2, [build the container](#4-build-and-register-your-own-container) and
+[upload the script](#5-upload-your-own-copy-and-train) from this revision. The quick-start
+image `0.3.0-1` includes converter v0.2.0, which only supports the standard layout.
 
 Use the G2 layout in [viam-sequence-to-lerobot](https://github.com/viam-labs/viam-sequence-to-lerobot).
 List arms and grippers left then right, and cameras head, left wrist, right wrist. This four-step
