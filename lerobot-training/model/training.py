@@ -68,20 +68,23 @@ def convert(args: argparse.Namespace, export_dir: Path, dataset_root: Path):
 
     if args.gripper_open is not None:
         install_gripper_normalizer(args.gripper_open, args.gripper_closed)
+    if args.layout is not None:
+        inputs = dict(layout=args.layout)
+    else:
+        inputs = dict(camera_components=tuple(args.cameras), arm_components=tuple(args.arms),
+                      grippers=tuple(args.grippers), gripper_key=args.gripper_key, action_space=args.action_space,
+                      action_arm=None if args.action_source == "next_state" else args.action_source)
     return run(ConversionConfig(
-        export_dir=export_dir, output_root=dataset_root, repo_id=DATASET_REPO_ID,
-        task=args.task or None, camera_components=tuple(args.cameras), arm_components=tuple(args.arms),
-        grippers=tuple(args.grippers), gripper_key=args.gripper_key,
-        action_space=args.action_space,
-        action_arm=None if args.action_source == "next_state" else args.action_source,
-        fps=args.fps, vcodec=args.vcodec, workers=args.workers, **image_args(args),
+        export_dir=export_dir, output_root=dataset_root, repo_id=DATASET_REPO_ID, task=args.task or None,
+        fps=args.fps, tolerance_s=args.tolerance_s, vcodec=args.vcodec, workers=args.workers,
+        **image_args(args), **inputs,
     ))
 
 
 def image_args(args: argparse.Namespace) -> dict:
-    """GR00T stacks its cameras into one array, so every camera must share one shape: pad each to
+    """GR00T stacks cameras, so it always needs square views. Optionally pad other policies to
     image_size x image_size (224 unless set). Deploy it with the controller's image_fit "pad"."""
-    if args.policy != "groot":
+    if args.policy != "groot" and not args.image_pad:
         return {"image_size": args.image_size}
     return {"image_size": args.image_size or 224, "image_pad": True}
 
@@ -104,6 +107,16 @@ def checkpoint_config(base: str) -> dict:
 def check_checkpoint(args: argparse.Namespace) -> None:
     """Fail before the slow conversion if the base checkpoint or n_action_steps is unusable."""
     flags = dict(f.partition("=")[::2] for f in train_flags(args, dataset_root="-", output_dir="-", warn=False))
+    if flags.get("--policy.type") == "groot":
+        # GR00T loads NVIDIA's raw checkpoint independently of LeRobot's --pretrained.
+        # The image has its processor and config, but omits the two weight shards.
+        # Warm the same cache the offline ranks use, preserving the portable Hub ID.
+        from huggingface_hub import snapshot_download
+
+        repo = flags.get("--policy.base_model_path") or "nvidia/GR00T-N1.7-3B"
+        if not Path(repo).is_dir():
+            logger.info("Fetching GR00T base weights before offline launch: %s", repo)
+            snapshot_download(repo)
     base = flags.get("--policy.pretrained_path") or flags.get("--policy.path")
     if not base:
         return
@@ -119,7 +132,7 @@ def check_checkpoint(args: argparse.Namespace) -> None:
 
 def child_env(policy: str) -> dict:
     """GR00T trains offline: the container caches all it needs (base model, Cosmos-Reason2 processor
-    files), and online its processor asks the gated Cosmos-Reason2 repo for optional files it lacks,
+    files after preflight), and online its processor asks the gated Cosmos-Reason2 repo for optional files it lacks,
     while jobs have no token. Only the child is offline, so the pre-flight can still fetch a Hub base."""
     return {"HF_HUB_OFFLINE": "1"} if policy == "groot" else {}
 
@@ -178,6 +191,7 @@ def main(argv: list[str] | None = None) -> None:
         # A new session makes the child (accelerate and its workers) a process group we can signal.
         proc = subprocess.Popen(launch_cmd(gpus) + flags, start_new_session=True,
                                 env={**os.environ, "VIAM_METRICS_PATH": str(metrics_path), "PYTHONPATH": pythonpath,
+                                     "VIAM_BASE_TARGET": args.base_target,
                                      "VIAM_STATE_NOISE_STD": str(args.state_noise_std),
                                      "VIAM_STATE_DROPOUT": str(args.state_dropout), **child_env(args.policy)})
         try:
@@ -209,6 +223,8 @@ def main(argv: list[str] | None = None) -> None:
     (out / METRICS_FILE).write_text(json.dumps(model_metrics(rows)))
     meta = {
         "policy": args.policy, "pretrained": args.pretrained_ref, "flags": flags, **summarize(rows),
+        "input_layout": "custom" if args.layout else "standard",
+        "base_target": args.base_target if args.layout else None,
         "episodes": summary.episodes_written, "frames": summary.frames_written,
         "skipped_sequences": len(summary.skipped), "tasks": sorted(summary.tasks_written),
         "device": "cuda" if gpus else "cpu", "gpus": gpus,

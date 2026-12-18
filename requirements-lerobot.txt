@@ -1,5 +1,5 @@
 -r requirements-dev.txt
 lerobot[training,peft] @ git+https://github.com/huggingface/lerobot@02655292cdadd7dd2f8fc5daa31a7437b44354ee
-viam-sequence-to-lerobot @ git+https://github.com/viam-labs/viam-sequence-to-lerobot@v0.2.0
+viam-sequence-to-lerobot @ git+https://github.com/viam-labs/viam-sequence-to-lerobot@336635d782d4df4dbc824b846043731b340e60c6
 google-cloud-storage>=2.14
 av

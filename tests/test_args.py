@@ -108,3 +108,31 @@ def test_bad_arms_exit_2(bad, msg, capsys):
     with pytest.raises(SystemExit) as e:
         parse_args(BASE[:-2] + ["--cameras=a"] + bad)
     assert e.value.code == 2 and msg in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("flag", ["--arm=arm", "--grippers=g", "--cameras=c", "--action_space=ee",
+                                  "--action_source=leader", "--gripper_open=0", "--layout_b64=value"])
+def test_layout_rejects_conflicting_options(flag):
+    with pytest.raises(SystemExit):
+        parse_args([*BASE[:-2], "--layout=layout.json", flag])
+
+
+@pytest.mark.parametrize("flag", ["--fps=0", "--tolerance_s=-1", "--tolerance_s=nan", "--base_target=relative_pose"])
+def test_invalid_sampling_options(flag):
+    with pytest.raises(SystemExit):
+        parse_args([*BASE, flag])
+
+
+def test_layout_on_old_image(monkeypatch, capsys):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "viam_sequence_to_lerobot.layout", None)
+    assert parse_args(BASE).layout is None
+    with pytest.raises(SystemExit):
+        parse_args([*BASE[:-2], "--layout=layout.json"])
+    assert "training image" in capsys.readouterr().err
+
+
+def test_padding_rejects_odd_image_size():
+    with pytest.raises(SystemExit):
+        parse_args([*BASE, "--image_pad=true", "--image_size=31"])
