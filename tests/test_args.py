@@ -108,3 +108,10 @@ def test_bad_arms_exit_2(bad, msg, capsys):
     with pytest.raises(SystemExit) as e:
         parse_args(BASE[:-2] + ["--cameras=a"] + bad)
     assert e.value.code == 2 and msg in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("flag", ["--arms=one", "--grippers=L", "--cameras=c", "--action_space=ee",
+                                  "--action_source=leader", "--image_size=31", "--fps=0", "--base_target=relative_pose"])
+def test_reject_bad_g2_options(flag):
+    with pytest.raises(SystemExit):
+        parse_args([*BASE, "--input_layout=g2", "--arms=left right", "--grippers=L R", "--cameras=mouth lw rw", flag])

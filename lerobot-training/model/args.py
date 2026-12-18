@@ -29,17 +29,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         p.add_argument(f"--{name}", type=Path, required=True)
     p.add_argument("--arms", "--arm", dest="arms", type=words, required=True,
                    help="follower arm components, space-separated; concatenated in order")
+    p.add_argument("--input_layout", choices=["standard", "g2"], default="standard")
+    p.add_argument("--base_target", choices=["velocity", "relative_pose"], default="velocity")
     p.add_argument("--grippers", type=words, default=[],
-                   help="grippers captured with DoCommand: none, or one per arm in the same order")
+                   help="one per arm in the same order, DoCommand for standard or IsHoldingSomething for G2")
     p.add_argument("--gripper_key", default="position")
     p.add_argument("--gripper_open", type=float, default=None,
                    help="the gripper's raw reading fully open; with --gripper_closed, normalizes it to 0 = open, 1 = closed")
     p.add_argument("--gripper_closed", type=float, default=None, help="the gripper's raw reading fully closed")
     p.add_argument("--action_space", default="joints", choices=["joints", "ee"],
                    help="joints, or ee: absolute end-effector pose (from EndPosition) plus gripper")
-    p.add_argument("--cameras", type=words, required=True, help="camera components; the first is the frame clock")
+    p.add_argument("--cameras", type=words, required=True, help="camera components; the first is the standard layout frame clock")
     p.add_argument("--action_source", default="next_state", help="next_state, or a leader arm component")
-    p.add_argument("--fps", type=int, default=10, help="must match the capture frequency_hz")
+    p.add_argument("--fps", type=int, default=10, help="capture frequency_hz for standard, resampling rate for G2")
     p.add_argument("--image_size", type=int, default=None)
     p.add_argument("--vcodec", default="auto")
     p.add_argument("--workers", type=int, default=None)
@@ -62,6 +64,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="probability a sample's observation.state is replaced by the dataset mean")
     p.add_argument("--extra", type=shell_words, default=[], help="raw lerobot-train flags; applied last")
     a = p.parse_args(argv)
+    if a.base_target == "relative_pose" and (a.input_layout != "g2" or a.policy not in ("pi05", "groot")):
+        p.error("relative_pose requires the G2 layout and pi05 or groot")
+    if a.input_layout == "g2":
+        if (len(a.arms), len(a.grippers), len(a.cameras)) != (2, 2, 3):
+            p.error("g2 requires left/right arms, left/right grippers, and head/left/right cameras")
+        if set(a.arms) & {"body", "head"}:
+            p.error("g2 reserves body and head for the torso and head joints")
+        if (a.action_source != "next_state" or a.action_space != "joints" or a.gripper_open is not None
+                or a.gripper_key != "position"):
+            p.error("g2 uses measured joint actions and jaw/closed gripper readings")
+        if a.fps <= 0 or (a.image_size is not None and (a.image_size < 2 or a.image_size % 2)):
+            p.error("g2 needs positive fps and an even image size")
     if a.checkpoint is None:
         a.checkpoint = "best" if a.policy == "act" else "last"
     if a.early_stop_patience < 0:

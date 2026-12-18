@@ -50,14 +50,16 @@ policy that follows whichever instruction it is given; ACT and diffusion ignore 
 
 | arg | default | meaning |
 |---|---|---|
+| `input_layout` | `standard` | use `g2` for [AgiBot G2 simulation](#agibot-g2-simulation) |
+| `base_target` | `velocity` | G2 base action, either velocity or `relative_pose` (π0.5 and GR00T) |
 | `arms` (alias `arm`) | required | one or more follower arms, space-separated |
-| `grippers` | unset | none, or one per arm in the same order, captured with `DoCommand` |
+| `grippers` | unset | none, or one per arm in the same order, captured with `DoCommand` (G2 uses `IsHoldingSomething`) |
 | `gripper_key` | `position` | numeric field of the gripper's `DoCommand` response |
 | `gripper_open`, `gripper_closed` | unset | the gripper's raw reading fully open / fully closed (both, with `grippers`). State and action become 0 = open ... 1 = closed (clamped), what `vla:controller`'s `do_command` gripper feeds the policy. Without them the raw value is trained and the controller's scale won't match |
 | `action_space` | `joints` | `ee` trains on the absolute end-effector pose plus gripper (needs `EndPosition` captured; not with a leader `action_source`) |
-| `cameras` | required | space-separated camera components; the first is the frame clock |
+| `cameras` | required | space-separated camera components; the first is the frame clock for the standard layout |
 | `action_source` | `next_state` | or a leader arm component whose `JointPositions` is the action (one arm, arm-only: not with a gripper) |
-| `fps` | `10` | must match the capture `frequency_hz` |
+| `fps` | `10` | match capture `frequency_hz` for standard datasets, or choose the resampling rate for G2 |
 | `image_size` | unset | downscale the longest image side. `224` makes jobs much faster |
 | `vcodec` | `auto` | `auto` uses the first hardware encoder that works on the machine, else software |
 | `workers` | half the cores with `image_size` | conversion processes; otherwise the converter's choice |
@@ -157,8 +159,8 @@ viam train containers register --uri=docker.io/<user>/viam-lerobot-training:<ver
   --description="LeRobot 02655292c training" --org-id=<org-id>
 ```
 
-Override `--build-arg LEROBOT_REF=<commit>` or `CONVERTER_REF=<tag>` to change the pinned LeRobot commit or
-`viam-sequence-to-lerobot` release. The Docker Hub repo must be public. Never re-push a tag that's already registered; bump `<n>` instead.
+Override `--build-arg LEROBOT_REF=<commit>` or `--build-arg CONVERTER_REF=<commit-or-tag>` to change the pinned
+LeRobot or `viam-sequence-to-lerobot` revision. The Docker Hub repo must be public. Never re-push a tag that's already registered; bump `<n>` instead.
 
 Building needs a Hugging Face token (from `hf auth login`) whose account has accepted the terms of
 `google/paligemma-3b-pt-224`; the image redistributes that tokenizer under the Gemma Terms of Use,
@@ -230,3 +232,31 @@ docker run --rm --platform linux/amd64 --shm-size=2g -v "$PWD":/work -w /work \
 Opt-in GPU smoke tests (`-m gpu`, need a CUDA device and large downloads): `LEROBOT_TEST_SMOLVLA=1` and
 `LEROBOT_TEST_COSMOS3=1` (`policy=cosmos3_edge`) and `LEROBOT_TEST_PI05=1` (pi05 LoRA, through packaging) each turn on a
 2-step run through `model.training.main`.
+
+## AgiBot G2 simulation
+
+For G2, [build the container](#4-build-and-register-your-own-container) and
+[upload the script](#5-upload-your-own-copy-and-train) from this revision. The quick-start
+image `0.3.0-1` includes converter v0.2.0, which only supports the standard layout.
+
+The [G2 preset](lerobot-training/model/g2.py) supplies the component mapping, units and channel
+order to the converter’s configurable layout. It samples at `fps` with a 150 ms tolerance.
+Capture `JointPositions` on both arms, `body` and `head`, `IsHoldingSomething` on both
+grippers (with `meta.jaw` and `meta.closed`), and `LinearVelocity` and `AngularVelocity`
+on `odometry`. Use `GetImages` on each camera.
+List arms and grippers left then right, and cameras head, left wrist, right wrist. This four-step
+smoke test exercises π0.5 training and packaging. Use `policy=groot` for GR00T N1.7.
+
+```sh
+--args="input_layout=g2,arms='arm-left arm-right',grippers='gripper-left gripper-right',cameras='camera-mouth camera-left-hand camera-right-hand',fps=10,image_size=224,vcodec=h264,policy=pi05,steps=4,batch_size=1,checkpoint=last,extra='--eval_steps 4 --save_freq 4 --log_freq 1 --num_workers 2'"
+```
+
+The converter pads all views to a square (224 pixels by default). The 26-value state includes
+base speed and yaw rate. By default the next measured state supplies each action.
+
+For sequences that also capture `base / DoCommand` with `get_true_pose`, add `base_target=relative_pose`
+to the same argument list. The 24 joint and jaw targets stay absolute. The last three action values
+are forward and left displacement in meters and counterclockwise yaw in radians, all relative to the
+observation at the start of the prediction window. The training script computes base normalization
+statistics from the training split and applies them to both splits. Leave LeRobot's
+`policy.use_relative_actions` disabled and use a controller that accepts 27-value pose actions.
