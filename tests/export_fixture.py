@@ -33,16 +33,18 @@ def _row(table: dict, seq: str, ts: datetime, component: str, method: str, **dat
 
 
 def build_export(root: Path, cameras: list[str], *, n_sequences=2, gripper=None, leader=False,
-                 absolute=False, tasks=None) -> Path:
+                 absolute=False, tasks=None, extra_tags=None) -> Path:
     """Write an n-sequence Viam export (follower arm, 10 Hz; optional leader arm and DoCommand
-    gripper, or a list of them) under root/export and return that dir. tasks: one task per sequence, default all alike."""
+    gripper, or a list of them) under root/export and return that dir. tasks: one task per sequence, default all alike;
+    extra_tags: more tags for each sequence."""
     export = root / "export"
     seqs = [f"seq-{i}" for i in range(n_sequences)]
     starts = [BASE + timedelta(minutes=i) for i in range(n_sequences)]
     tasks = tasks or ["pick the cube"] * n_sequences
+    extra_tags = extra_tags or [[] for _ in seqs]
     sequences = {
         "sequence_id": seqs,
-        "tags": [[f"cmd:{task}"] for task in tasks],
+        "tags": [[f"cmd:{task}", *more] for task, more in zip(tasks, extra_tags)],
         "start_at": starts,
         "end_at": [s + timedelta(seconds=0.1 * TICKS) for s in starts],
     }

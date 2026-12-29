@@ -110,10 +110,61 @@ def test_bad_arms_exit_2(bad, msg, capsys):
     assert e.value.code == 2 and msg in capsys.readouterr().err
 
 
+LABELS = ["--labels=viam:org/blocks-labels@1", "--label_mode=language"]
+
+
 def refused(argv, msg, capsys):
     with pytest.raises(SystemExit) as e:
         parse_args(argv)
     assert e.value.code == 2 and msg in capsys.readouterr().err
+
+
+def test_labels_and_mode_parse():
+    a = parse_args([*BASE, "--policy=pi05", *LABELS])
+    assert (a.labels, a.label_mode, a.checkpoint) == ("viam:org/blocks-labels@1", "language", "last")
+    a = parse_args(BASE)
+    assert a.labels is None and a.label_mode is None
+
+
+@pytest.mark.parametrize("bad, msg", [
+    (LABELS[:1], "go together"),
+    (LABELS[1:], "go together"),
+    (["--labels=org/blocks-labels@1", LABELS[1]], "viam:<org_id>/<model_name>@<version>"),
+    (["--labels=viam:org/blocks-labels", LABELS[1]], "viam:<org_id>/<model_name>@<version>"),
+    (["--labels=", LABELS[1]], "viam:<org_id>/<model_name>@<version>"),
+    ([LABELS[0], "--label_mode=recap"], "invalid choice"),
+])
+def test_bad_labels_args_exit_2(bad, msg, capsys):
+    refused([*BASE, "--policy=pi05", *bad], msg, capsys)
+
+
+@pytest.mark.parametrize("policy", ["pi05", "pi0", "smolvla"])
+def test_policies_that_take_labels(policy):
+    assert parse_args([*BASE, f"--policy={policy}", *LABELS]).labels
+
+
+@pytest.mark.parametrize("policy", ["act", "diffusion", "groot", "xvla", "cosmos3_edge", "evo1"])
+def test_other_policies_refuse_labels(policy, capsys):
+    refused([*BASE, f"--policy={policy}", *LABELS], f"not {policy}", capsys)
+
+
+@pytest.mark.parametrize("extra", ["--dataset.streaming=true", "--dataset.streaming true", "--dataset.streaming",
+                                   "--dataset.streaming=false --dataset.streaming=True"])
+def test_labels_refuse_a_streaming_dataset(extra, capsys):
+    refused([*BASE, "--policy=pi05", *LABELS, f"--extra='{extra}'"], "dataset.streaming", capsys)
+
+
+def test_streaming_stays_allowed_without_labels_or_when_off():
+    assert parse_args([*BASE, "--extra=--dataset.streaming=true"]).extra
+    assert parse_args([*BASE, "--policy=pi05", *LABELS, "--extra=--dataset.streaming=false"]).extra
+
+
+def test_labels_refuse_several_arms_in_ee_space(capsys):
+    several = [*BASE[:-2], "--cameras=a", "--arms='l r'", "--policy=pi05"]
+    refused([*several, "--action_space=ee", *LABELS], "several --arms", capsys)
+    assert parse_args([*several, *LABELS])  # several arms by joints convert fine
+    assert parse_args([*several, "--action_space=ee"])  # and without labels nothing changes
+    assert parse_args([*BASE, "--policy=pi05", "--action_space=ee", *LABELS])
 
 
 @pytest.mark.parametrize("extra", ["--policy.path=me/ckpt", "--policy.path me/ckpt"])

@@ -303,25 +303,71 @@ def test_vla_smoke_on_gpu(tmp_path, policy, env):
     assert math.isfinite(json.loads((out / "train_metadata.json").read_text())["final_loss"])
 
 
-def run_stubbed(monkeypatch, tmp_path, *flags, events=None):
-    """main() with a stubbed converter and trainer; returns what each of them was asked to do."""
+LABEL_ARGS = ["--labels=viam:org/blocks-labels@1", "--label_mode=language"]
+NO_FIELD = "the installed converter lacks ConversionSummary.episode_frames"
+def recorded(*lengths):
+    """Episodes a, b, ... of these many frames, 0.1 s apart, as ConversionSummary.episode_frames records them."""
+    return [(f"seq-{n}", (f"episode:{n}",), [1000.0 + i * 60 + t / 10 for t in range(length)])
+            for i, (n, length) in enumerate(zip("abcdefgh", lengths))]
+
+
+EPISODE_FRAMES = recorded(20, 20)
+
+
+def label_package(root, episode_frames, *, paraphrases=True, skip=()):
+    """A labels package covering each episode with two subtasks.
+    paraphrases: True, False (no file), "empty" (a file without rows) or (task, text) rows."""
+    import pandas as pd
+
+    spans = []
+    for _, tags, ticks in episode_frames:
+        [name] = [t for t in tags if t.startswith("episode:")]
+        if name not in skip:
+            spans += [(name, "subtask", "reach", ticks[0], ticks[2]),
+                      (name, "subtask", "grasp", ticks[2], ticks[-1])]
+    spans = pd.DataFrame(spans, columns=["episode", "kind", "text", "start_time", "end_time"]).assign(camera=None)
+    for col in ("start_time", "end_time"):
+        spans[col] = pd.to_datetime(spans[col], unit="s", utc=True).dt.round("us")
+    root.mkdir(parents=True)
+    spans.to_parquet(root / "sequence_annotations.parquet")
+    if paraphrases:
+        rows = {True: [("pick", "grab"), ("pick", "lift")], "empty": []}.get(paraphrases, paraphrases)
+        pd.DataFrame(rows, columns=["task", "text"], dtype=str).to_parquet(root / "task_paraphrases.parquet")
+    return root
+
+
+def run_labelled(monkeypatch, tmp_path, *flags, events=None, skip=(), episode_frames=None, paraphrases=True):
+    """main() with a stubbed converter, registry and trainer; returns what each of them was asked to do."""
     import subprocess
 
     seen = {"events": [] if events is None else events}
+    episode_frames = episode_frames or EPISODE_FRAMES
 
     def convert_stub(args, export_dir, dataset_root):
         seen["events"].append("convert")
         (dataset_root / "meta").mkdir(parents=True)
         (dataset_root / "meta" / "info.json").write_text("{}")
-        return SimpleNamespace(episodes_written=2, frames_written=8, skipped=[], tasks_written={"pick"})
+        return SimpleNamespace(episodes_written=2, frames_written=8, skipped=[], tasks_written={"pick"},
+                               episode_frames=episode_frames)
+
+    def download(ref, dest):
+        seen["events"].append(f"download {ref}")
+        return label_package(dest / "pkg", episode_frames, skip=skip, paraphrases=paraphrases)
 
     popen = subprocess.Popen
 
     def spy(cmd, **kw):
         seen["events"].append("train")
+        seen["cmd"], seen["env"] = cmd, kw["env"]
+        path = kw["env"].get("VIAM_PARAPHRASES")
+        if path:  # the file only lasts as long as the run
+            seen["paraphrases"] = path, json.loads(open(path).read())
         return popen(cmd, **kw)
 
+    monkeypatch.delenv("VIAM_PARAPHRASES", raising=False)
     monkeypatch.setattr(training.subprocess, "Popen", spy)
+    monkeypatch.setattr(training, "ensure_converter", lambda: seen["events"].append("ensure_converter"))
+    monkeypatch.setattr(training, "download_package", download)
     monkeypatch.setenv("FAKE_SCENARIO", json.dumps({"evals": [[10, 1.0]], "saves": [10], "hang": False}))
     monkeypatch.setattr(training, "convert", convert_stub)
     monkeypatch.setattr(training, "launch_cmd", lambda gpus: [sys.executable, "-c", FAKE_TRAIN])
@@ -339,11 +385,110 @@ def run_stubbed(monkeypatch, tmp_path, *flags, events=None):
 
 @pytest.mark.parametrize("flags", [["--state_noise_std=0.2"], ["--state_dropout=0.25"], []])
 def test_state_perturbation_warns_that_it_does_nothing(monkeypatch, tmp_path, caplog, flags):
-    run_stubbed(monkeypatch, tmp_path, "--policy=act", *flags)
+    run_labelled(monkeypatch, tmp_path, "--policy=act", *flags)
     warnings = [r.getMessage() for r in caplog.records
                 if r.levelname == "WARNING" and "no effect" in r.getMessage()]
     assert len(warnings) == bool(flags)
     assert all("--state_noise_std" in w and "--state_dropout" in w for w in warnings)
+
+
+def test_pi05_gets_the_paraphrase_swap(monkeypatch, tmp_path):
+    seen = run_labelled(monkeypatch, tmp_path, "--policy=pi05", *LABEL_ARGS)
+    path, words = seen["paraphrases"]
+    assert os.path.isabs(path) and words == {"pick": ["pick", "grab", "lift"]}
+    assert seen["meta"]["labels"] == {"package": "viam:org/blocks-labels@1", "paraphrases": {"pick": 2}}
+    assert seen["events"] == ["ensure_converter", "versions", "download viam:org/blocks-labels@1", "convert",
+                              "train"]
+
+
+def test_without_labels_the_trainer_is_started_as_before(monkeypatch, tmp_path):
+    seen = run_labelled(monkeypatch, tmp_path, "--policy=pi05")
+    assert seen["events"] == ["versions", "convert", "train"]
+    env = seen["env"]
+    added = {"VIAM_METRICS_PATH", "PYTHONPATH", "VIAM_STATE_NOISE_STD", "VIAM_STATE_DROPOUT"}
+    assert set(env) == set(os.environ) | added
+    assert all(env[k] == os.environ[k] for k in set(os.environ) - added)
+    flags = seen["cmd"][3:]
+    run_dir = next(f.split("=", 1)[1] for f in flags if f.startswith("--output_dir="))
+    args = parse_args([*DATA, "--policy=pi05"])
+    assert flags == training.train_flags(args, dataset_root=os.path.join(os.path.dirname(run_dir), "dataset"),
+                                         output_dir=run_dir) + training.cloud.shm_workers()
+    assert seen["meta"]["labels"] is None
+
+
+@pytest.mark.parametrize("policy", ["pi05", "pi0", "smolvla"])
+def test_a_label_error_stops_before_the_trainer(monkeypatch, tmp_path, policy):
+    events = []
+    with pytest.raises(SystemExit, match="episode:b .*no labels"):
+        run_labelled(monkeypatch, tmp_path, f"--policy={policy}", *LABEL_ARGS, events=events, skip=("episode:b",))
+    assert events[-1] == "convert", "no trainer"
+
+
+@pytest.mark.parametrize("policy", ["pi05", "pi0", "smolvla"])
+@pytest.mark.parametrize("paraphrases", [False, "empty", (("pick", "pick"), ("place", "place"))],
+                         ids=["no file", "no rows", "only the tasks"])
+def test_labels_without_wordings_stop_the_job(monkeypatch, tmp_path, policy, paraphrases):
+    events = []
+    with pytest.raises(SystemExit, match="task_paraphrases.parquet has no rewording"):
+        run_labelled(monkeypatch, tmp_path, f"--policy={policy}", *LABEL_ARGS, events=events, paraphrases=paraphrases)
+    assert events[-1].startswith("download"), "no conversion"
+
+
+def test_one_task_without_a_rewording_is_fine(monkeypatch, tmp_path):
+    rows = (("pick", "pick"), ("place", "put it down"))
+    seen = run_labelled(monkeypatch, tmp_path, "--policy=pi05", *LABEL_ARGS, paraphrases=rows)
+    assert seen["events"][-1] == "train"
+
+
+def test_the_applied_labels_are_logged(monkeypatch, tmp_path, caplog):
+    caplog.set_level("INFO", logger="lerobot-training")
+    run_labelled(monkeypatch, tmp_path, "--policy=pi05", *LABEL_ARGS)
+    assert "labels: paraphrases per task {'pick': 2}" in caplog.messages
+
+
+def test_bad_episode_tags_are_logged_before_conversion_and_do_not_stop(monkeypatch, tmp_path):
+    import logging
+
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    sequences = tmp_path / "sequences.parquet"
+    pq.write_table(pa.table({"sequence_id": ["seq-a", "seq-x"], "tags": [["episode:a"], ["cmd:pick"]]}), sequences)
+    events = []
+
+    class Record(logging.Handler):
+        def emit(self, record):
+            if record.levelno == logging.WARNING and "episode:" in record.getMessage():
+                events.append(record.getMessage())
+
+    handler = Record()
+    training.logger.addHandler(handler)
+    try:
+        run_labelled(monkeypatch, tmp_path, "--policy=pi05", *LABEL_ARGS, f"--sequences_file={sequences}",
+                     events=events)
+    finally:
+        training.logger.removeHandler(handler)
+    [warning] = [e for e in events if "seq-x" in e]
+    assert events.index(warning) < events.index("convert") and events[-1] == "train"
+
+
+def test_a_broken_package_stops_before_conversion(monkeypatch, tmp_path):
+    def empty(ref, dest):
+        dest.mkdir(exist_ok=True)
+        return dest
+
+    converted = []
+    monkeypatch.setattr(training, "ensure_converter", lambda: None)
+    monkeypatch.setattr(training, "versions", lambda: {})
+    monkeypatch.setattr(training, "download_package", empty)
+    monkeypatch.setattr(training, "check_checkpoint", lambda a: None)
+    monkeypatch.setattr(training, "convert", lambda *a: converted.append(a))
+    monkeypatch.setattr(training.cloud, "gpu_count_and_diagnostics", lambda: 0)
+    monkeypatch.setattr(training.cloud, "check_components", lambda a: None)
+    with pytest.raises(SystemExit, match="sequence_annotations.parquet"):
+        training.main([*DATA[:3], f"--model_output_directory={tmp_path / 'out'}", "--arm=follower-arm",
+                       "--cameras=cam", "--policy=pi05", *LABEL_ARGS])
+    assert not converted
 
 
 def test_the_preflight_reads_the_pinned_revision(monkeypatch):
@@ -353,12 +498,108 @@ def test_the_preflight_reads_the_pinned_revision(monkeypatch):
     assert seen == [("lerobot/smolvla_base", "abc")]
 
 
+@pytest.mark.parametrize("has_field", [True, False])
+def test_converter_is_installed_only_without_the_field(monkeypatch, has_field):
+    calls, invalidated = [], []
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        return SimpleNamespace(returncode=0, stdout=f"some import noise\n{has_field}\n", stderr="")
+
+    monkeypatch.setattr(training.subprocess, "run", run)
+    monkeypatch.setattr(training.importlib, "invalidate_caches", lambda: invalidated.append(True))
+    training.ensure_converter()
+    pip = [c for c in calls if "pip" in c]
+    assert len(pip) == len(invalidated) == (0 if has_field else 1)
+    if pip:
+        assert pip[0][:5] == [sys.executable, "-m", "pip", "install", "--no-deps"]
+        assert "viam-labs/viam-sequence-to-lerobot@fcb96ff" in pip[0][5]
+
+
+@pytest.mark.parametrize("failing, msg", [("-c", "cannot import"), ("pip", "cannot install")])
+def test_converter_install_failures_stop_the_job(monkeypatch, failing, msg):
+    monkeypatch.setattr(training.subprocess, "run", lambda cmd, **kw: SimpleNamespace(
+        returncode=int(failing in cmd), stdout="False\n", stderr="boom"))
+    with pytest.raises(SystemExit, match=msg):
+        training.ensure_converter()
+
+
+@pytest.mark.lerobot
+def test_converter_check_reads_the_real_class(monkeypatch):
+    """On either converter; only pip is stubbed, so nothing is installed."""
+    import subprocess
+
+    from viam_sequence_to_lerobot.convert import ConversionSummary
+
+    real, installs = subprocess.run, []
+
+    def run(cmd, **kw):
+        if "pip" in cmd:
+            installs.append(cmd)
+            return SimpleNamespace(returncode=0)
+        return real(cmd, **kw)
+
+    monkeypatch.setattr(training.subprocess, "run", run)
+    training.ensure_converter()
+    assert bool(installs) is ("episode_frames" not in ConversionSummary.__dataclass_fields__)
+
+
+@pytest.mark.lerobot
+def test_labels_reach_a_really_converted_dataset(monkeypatch, tmp_path):
+    """The real converter and join; only the registry and the trainer are stubbed."""
+    import subprocess
+
+    from viam_sequence_to_lerobot.convert import ConversionSummary
+
+    if "episode_frames" not in ConversionSummary.__dataclass_fields__:
+        pytest.skip(NO_FIELD)
+    export = build_export(tmp_path, ["cam"], tasks=["pick", "pick"], extra_tags=[["episode:a"], ["episode:b"]])
+    from model import labels
+
+    seen, popen, load = {}, subprocess.Popen, labels.load_package
+    # The registry hands out the package before conversion; its ticks only exist afterwards, so swap the spans in.
+    real_convert = training.convert
+
+    def convert_then_label(args, export_dir, dataset_root):
+        summary = real_convert(args, export_dir, dataset_root)
+        spans.append(load(label_package(tmp_path / "labels", summary.episode_frames))[0])
+        return summary
+
+    spans, real_join = [], labels.join
+
+    def spy(cmd, **kw):
+        if any(str(f).startswith("--dataset.root=") for f in cmd):
+            seen["env"] = kw["env"]
+        return popen(cmd, **kw)
+
+    monkeypatch.delenv("VIAM_PARAPHRASES", raising=False)
+    monkeypatch.setattr(training.subprocess, "Popen", spy)
+    monkeypatch.setattr(training, "ensure_converter", lambda: None)
+    monkeypatch.setattr(training, "download_package",
+                        lambda ref, dest: label_package(dest / "pkg", EPISODE_FRAMES))
+    monkeypatch.setattr(labels, "join", lambda _, episode_frames: real_join(spans[0], episode_frames))
+    monkeypatch.setattr(training, "convert", convert_then_label)
+    monkeypatch.setenv("FAKE_SCENARIO", json.dumps({"evals": [[10, 1.0]], "saves": [10], "hang": False}))
+    monkeypatch.setattr(training, "launch_cmd", lambda gpus: [sys.executable, "-c", FAKE_TRAIN])
+    monkeypatch.setattr(training, "check_checkpoint", lambda a: None)
+    monkeypatch.setattr(training.cloud, "gpu_count_and_diagnostics", lambda: 0)
+    files = [f"--{k}={v}" for k, v in local_files(export).items()]
+    out = tmp_path / "out"
+    training.main([*files, f"--model_output_directory={out}", "--arm=follower-arm", "--cameras=cam",
+                   "--workers=1", "--policy=pi05", *LABEL_ARGS,
+                   "--extra='--policy.chunk_size=10 --policy.n_action_steps=10'"])
+    meta = json.loads((out / "train_metadata.json").read_text())
+    assert "VIAM_PARAPHRASES" in seen["env"]
+    assert meta["labels"]["paraphrases"] == {"pick": 2}
+
+
 def test_main_replaces_action_stats_after_conversion_and_before_the_trainer(monkeypatch, tmp_path):
     events = []
     monkeypatch.setattr(training.relative, "write_action_stats",
                         lambda root, flags: events.append("relative_stats") or seen_flags.extend(flags))
     seen_flags = []
-    seen = run_stubbed(monkeypatch, tmp_path, "--policy=pi05", "--relative_actions=true", events=events)
+    seen = run_labelled(monkeypatch, tmp_path, "--policy=pi05", *LABEL_ARGS, "--relative_actions=true",
+                        events=events)
     assert events[-3:] == ["convert", "relative_stats", "train"]
     assert "--policy.use_relative_actions=true" in seen_flags and "--policy.chunk_size=20" in seen_flags
     assert seen["meta"]["relative_actions"] is True
@@ -366,7 +607,7 @@ def test_main_replaces_action_stats_after_conversion_and_before_the_trainer(monk
 
 def test_main_leaves_the_stats_alone_without_relative_actions(monkeypatch, tmp_path):
     monkeypatch.setattr(training.relative, "write_action_stats", lambda *a: pytest.fail("called"))
-    seen = run_stubbed(monkeypatch, tmp_path, "--policy=pi05")
+    seen = run_labelled(monkeypatch, tmp_path, "--policy=pi05", *LABEL_ARGS)
     assert seen["meta"]["relative_actions"] is False
 
 
