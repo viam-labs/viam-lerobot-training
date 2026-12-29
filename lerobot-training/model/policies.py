@@ -73,6 +73,14 @@ XVLA_FLORENCE_CONFIG = {
     "vocab_size": 51289, "torch_dtype": "float32", "is_encoder_decoder": True,
 }
 
+# LoRA targets for pi05, close to openpi's gemma_2b_lora + gemma_300m_lora: attention and
+# feed-forward in both Gemmas, the vision tower, its projector and the action/time projections (70.8M params at r=32;
+# openpi trains the vision tower in full instead). PEFT full-matches it against module names.
+PI_LORA_TARGETS = (r"(.*[.](language_model|gemma_expert)[.].*[.](self_attn[.](q|k|v|o)_proj|mlp[.](gate|up|down)_proj)"
+                   r"|.*[.]vision_tower[.].*[.](self_attn[.](q|k|v|out)_proj|mlp[.]fc[12])"
+                   r"|.*[.]multi_modal_projector[.]linear"
+                   r"|model[.](action_in_proj|action_out_proj|time_mlp_in|time_mlp_out))")
+
 # evo1 is deliberately not curated: its docs (evo1.mdx) are a two-stage recipe (stage1 from
 # --policy.type=evo1, then stage2 from the stage1 output) with no released LeRobot-format base
 # checkpoint. Use policy=evo1 plus --extra for it.
@@ -96,9 +104,10 @@ CURATED: dict[str, dict[str, str]] = {
     # Full fine-tunes write big checkpoints, and checkpoint=best saves at every eval: evaluate less often.
     "pi0": {"--policy.type": "pi0", "--policy.pretrained_path": "lerobot/pi0_base", "--eval_steps": "5000"},
     # LoRA: a full pi05 fine-tune does not fit one 40 GB GPU. package.py merges the adapter.
-    # r=32 with the default lora_alpha (8) scales the adapter by 0.25 and trains ~2.7M params at the full
-    # fine-tune lr; alpha=r and the LoRA lr (10x the base 2.5e-5) fix that
-    # (decay_lr raised from 2.5e-6 to 2.5e-5).
+    # r=32 with the default lora_alpha (8) scales the adapter by 0.25 at the full fine-tune lr; alpha=r and
+    # the LoRA lr (10x the base 2.5e-5) fix that (decay_lr raised from 2.5e-6 to 2.5e-5).
+    # LeRobot's default targets (the expert's q/v and the projections, 2.7M params) underfit: on 308 sim demos,
+    # held-out loss 0.0090 and 1/20 live successes, against 0.0053 and 15/20 with PI_LORA_TARGETS.
     # chunk_size/n_action_steps 20 is 2 s at 10 Hz, our ACT horizon (LeRobot's LIBERO recipe is 50/10).
     "pi05": {
         "--policy.type": "pi05",
@@ -106,6 +115,7 @@ CURATED: dict[str, dict[str, str]] = {
         "--peft.method_type": "LORA",
         "--peft.r": "32",
         "--peft.lora_alpha": "32",
+        "--peft.target_modules": PI_LORA_TARGETS,
         "--policy.optimizer_lr": "2.5e-4",
         "--policy.scheduler_decay_lr": "2.5e-5",
         "--policy.chunk_size": "20",

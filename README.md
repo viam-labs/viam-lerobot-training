@@ -82,7 +82,7 @@ Every run holds out 10% of episodes and reports `eval_loss` next to the training
 With `checkpoint=best`, eval loss picks the checkpoint and can stop the run (`early_stop_patience`). Checkpoints are
 saved at every eval (`save_freq` follows `eval_steps`, 1000 unless `extra` changes it), and only the best and the
 newest stay on disk. If you opt into `best` for pi0 or cosmos3, saving at every eval is costly (large checkpoints), so
-they evaluate every 5000 steps (cosmos3_edge too; pi05 is LoRA, so its checkpoints stay small). You can set
+they evaluate every 5000 steps (cosmos3_edge too; pi05 is LoRA: its adapter is about 283 MB by arithmetic, before optimizer state). You can set
 `eval_steps` through `extra` for any policy. A `save_freq` in `extra` is kept, but the best checkpoint can then only
 come from steps that have both a save and an eval. When `steps` is not a multiple of `eval_steps`, the final save has
 no eval and is never a `best` candidate.
@@ -95,13 +95,14 @@ no eval and is never a `best` candidate.
   stopping are sound there. In our pick-to-bin sim, eval loss flattened by about 10k steps (0.150) and stayed within
   0.147-0.157 through two 60k runs. A 20k run packaged its best checkpoint, step 18k, which succeeded on 24 of 30
   seeds; a 30k run with early stopping stopped at 28k with the same best step.
-- **Diffusion and the flow-matching policies** (smolvla, pi0 (not yet tried in sim), pi05 (not yet tried in sim),
-  cosmos3 (not yet tried in sim)) train on a denoising or flow-matching loss sampled at random noise levels and
-  timesteps. It is a noisy estimate, its minimum can land very early, and it can rise while rollouts improve. In the
-  same sim, diffusion's best eval loss was at step 2k and scored 0 of 30 (incoherent chunks); smolvla's eval loss rose
-  from 0.258 at 1k to 0.642 at 11k, so best packaged step 1k, which also scored 0 of 30 (coherent but undertrained
-  chunks). Trained for a fixed length and packaged at the last step instead, the same policies succeeded: smolvla at
-  20k steps on 20 of 30 (its eval loss had risen to 0.88), diffusion at 100k steps on 16 of 30.
+- **Diffusion and the flow-matching policies** (smolvla, pi0 (not yet tried in sim), pi05 (tried in sim on block tasks
+  only), cosmos3 (not yet tried in sim)) train on a denoising or flow-matching loss sampled at random noise levels and
+  timesteps. It is a noisy estimate, its minimum can land very early, and it can rise while
+  rollouts improve. In the same sim, diffusion's best eval loss was at step 2k and scored 0 of 30 (incoherent chunks);
+  smolvla's eval loss rose from 0.258 at 1k to 0.642 at 11k, so best packaged step 1k, which also scored 0 of 30
+  (coherent but undertrained chunks). Trained for a fixed length and packaged at the last step instead, the same
+  policies succeeded: smolvla at 20k steps on 20 of 30 (its eval loss had risen to 0.88), diffusion at 100k steps on 16
+  of 30.
 
 So those policies default to `checkpoint=last`: set `steps` yourself (LeRobot's default is 100k; follow the policy's
 recipe) and the final checkpoint is packaged. Judge by rollouts. To choose a step count, train runs of different
@@ -115,7 +116,7 @@ lengths (or versions), deploy each to `vla:policy`, and compare task success ove
 | `diffusion` | none | ignores task text |
 | `smolvla` | `lerobot/smolvla_base` | loads SmolVLM2 weights (cached in the image) |
 | `pi0` | `lerobot/pi0_base` | |
-| `pi05` | `lerobot/pi05_base` | LoRA (rank 32, alpha 32, lr 2.5e-4 decaying to 2.5e-5): a full fine-tune does not fit one 40 GB GPU; the adapter is merged at packaging and saved in bf16. Chunk 20 / 20 steps (2 s at 10 Hz; LeRobot's LIBERO recipe is 50/10). The recipe sets bf16 and gradient checkpointing (the config defaults to float32 without it, which ran out of memory on a 40 GB A100 at batch 16 and 32 per device). Use `batch_size=16` per device (32 on 2 GPUs) until 32 is confirmed to fit on 40 GB; jobs can land on 40 GB GPUs. Size `steps` by epochs, e.g. about 10 epochs (LeRobot's LIBERO recipe is about 7). Needs the full container: the gated PaliGemma tokenizer is cached there |
+| `pi05` | `lerobot/pi05_base` | LoRA (rank 32, alpha 32, lr 2.5e-4 decaying to 2.5e-5) on the [wide targets](#lora-targets-for-pi05), 70.8M params: 2.92 s/step and 17.7 GB per GPU at batch 16 per GPU on A100s. LeRobot's narrower default targets took 1.45 s/step and 12.5 GB; the [`extra` that restores them](#lora-targets-for-pi05) is below. A full fine-tune does not fit one 40 GB GPU; the adapter is merged at packaging and saved in bf16. Chunk 20 / 20 steps (2 s at 10 Hz; LeRobot's LIBERO recipe is 50/10). The recipe sets bf16 and gradient checkpointing (the config defaults to float32 without it, which ran out of memory on a 40 GB A100 at batch 16 and 32 per device). Use `batch_size=16` per device (32 on 2 GPUs) until 32 is confirmed to fit on 40 GB; jobs can land on 40 GB GPUs. Size `steps` by epochs, e.g. about 10 epochs (LeRobot's LIBERO recipe is about 7). Needs the full container: the gated PaliGemma tokenizer is cached there |
 | `cosmos3` | `lerobot/Cosmos3-Nano` | policy type `cosmos3_nano`; bf16, gradient checkpointing. 16.5B params: needs 80 GB GPUs (LoRA at batch 4 needs 64 GB); use `cosmos3_edge` on 40 GB. Selecting it logs a warning |
 | `cosmos3_edge` | `lerobot/Cosmos3-Edge` | LoRA (rank 16, alpha 32, lr 5e-4), `use_state` on, chunk 16, bf16. Leaving out `steps` now defaults to 16000, and the lr schedule (warmup `min(500, steps/10)`, decay to `steps`) follows it unless `extra` sets them. `view_description`'s default assumes the camera order "third-person then wrist": pass cameras in that order |
 | `cosmos3_edge_full` | `lerobot/Cosmos3-Edge` | `cosmos3_edge` without LoRA: every weight trained in bf16 at the recipe's lr 5e-5 (float32 weights, grads and Adam state need ~42 GB per GPU). Add `--ema.type=…` in `extra` to train EMA weights; packaging then ships `pretrained_model_ema` |
@@ -126,6 +127,29 @@ lengths (or versions), deploy each to `vla:policy`, and compare task success ove
 `evo1` is not curated: its recipe is two-stage (stage 1 from `--policy.type=evo1`, stage 2 from the stage-1
 output) and there is no released LeRobot-format base checkpoint. Use `policy=evo1` with `extra` for the flags you need,
 e.g. `policy=evo1,extra="'--policy.pretrained_path=<stage1-output> ...'"`. Any other LeRobot policy type works the same way.
+
+#### LoRA targets for pi05
+
+The preset adapts attention and feed-forward in both Gemmas (language model and action expert), the vision tower, its
+projector and the action/time projections. LeRobot's default is narrower: the action expert's `q`/`v` attention and the
+projections, 2.7M params. We compared the two with `pi05` on 308 simulated demos, same data and steps:
+
+| targets | trainable | held-out loss at 10,000 steps | live success | s/step | GB per GPU |
+|---|---|---|---|---|---|
+| LeRobot's default | 2.7M | 0.0090 | 1 of 20 | 1.45 | 12.5 |
+| wide (the preset) | 70.8M | 0.0053 | 15 of 20 | 2.92 | 17.7 |
+
+That is one simulated block task, 20 scenes; time and memory are at batch 16 per GPU on A100s. The narrow model missed
+by as much on its own training frames as on new scenes: it underfit. So a `pi05` job now takes 2.92 s/step and 17.7 GB
+per GPU, where the same job with LeRobot's default targets (what this preset used before) took 1.45 s and 12.5 GB. The
+wide `pi05` model was trained, merged, packaged and run live with these exact targets, passed through `extra`; only
+their place in the preset is new.
+
+To go back to the narrow set and its time and memory:
+
+```sh
+extra="'--peft.target_modules (.*[.]gemma_expert[.].*[.]self_attn[.](q|v)_proj|model[.](action_in_proj|action_out_proj|time_mlp_in|time_mlp_out))'"
+```
 
 ## 3. Run locally
 
