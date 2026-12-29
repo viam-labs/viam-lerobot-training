@@ -73,6 +73,7 @@ policy that follows whichever instruction it is given; ACT and diffusion ignore 
 | `state_dropout` | `0` | probability that a sample's `observation.state` is replaced by the dataset mean (e.g. `0.25`). **Currently has no effect**, for the same reason; the job logs a warning |
 | `labels` | unset | `viam:<org_id>/<name>@<version>`: a package of timed labels and task paraphrases, see [Language labels](#language-labels). Needs `label_mode` |
 | `label_mode` | unset | `language`, the only mode. Needs `labels` |
+| `label_command_fraction` | `0` | 0 to 1: the share of frames that train on their current subtask label instead of the task, see [Training on the current command](#training-on-the-current-command). Needs `label_mode=language` and `policy=pi05`, `pi0` or `smolvla` |
 | `relative_actions` | `false` | `true` or `false`; for `pi0` and `pi05` with `action_space=joints`. See [Relative actions](#relative-actions) |
 | `extra` | unset | raw `lerobot-train` flags, applied last, e.g. `extra="'--policy.chunk_size 50 --policy.n_action_steps 50'"`. Put a space, not `=`, between a flag and its value: the viam CLI refuses a second `=` in an option, and commas. `--save_checkpoint` is rejected, and so is `--policy.path` (use `pretrained`) |
 
@@ -114,7 +115,7 @@ actions (`pretrained`), set `relative_actions=true` again: the job stops otherwi
 
 ### Language labels
 
-`labels=viam:<org_id>/<name>@<version>,label_mode=language` trains on reworded tasks from a package of labels, for
+`labels=viam:<org_id>/<name>@<version>,label_mode=language` trains from timed labels and reworded tasks, for
 `policy=pi05`, `pi0` or `smolvla`. The labels are an ML model package in the Viam registry, downloaded
 with the job's `API_KEY`/`API_KEY_ID`, holding these files. Each sequence in the dataset needs one tag
 `episode:<id>`, unique in the dataset, which is how the labels name it.
@@ -129,8 +130,8 @@ with the job's `API_KEY`/`API_KEY_ID`, holding these files. Each sequence in the
 | `start_time`, `end_time` | timestamp, microseconds, UTC | on the same clock as capture |
 | `camera` | string, null | null for both kinds |
 
-`task_paraphrases.parquet`, one row per wording. It needs at least one rewording, since the wordings are all the policy
-takes from the package:
+`task_paraphrases.parquet`, one row per wording. It needs at least one rewording, since the wordings are all a
+full-task frame takes from the labels, unless `label_command_fraction=1`, where no frame reads the full task:
 
 | column | type | meaning |
 |---|---|---|
@@ -144,13 +145,44 @@ start on the same frame, a frame is more than 0.5 s from every span of a kind th
 file exists but lacks one of the dataset's tasks. Labels for episodes that aren't in the dataset are ignored. Before
 conversion, the job logs a warning naming sequences without exactly one unique `episode:` tag or without labels.
 
-The wordings are swapped in for the task as samples load. That is all the labels change for now: the subtask and motion
-labels are checked, but none of their text reaches the policy.
+The wordings are swapped in for the task as samples load. Subtask and motion labels are checked, but the policy gets
+none of their text unless `label_command_fraction` is above 0, and then only subtasks.
 `train_metadata.json` records `labels`: the package and the paraphrases per task.
 
 `labels` can't be combined with `extra`'s `dataset.streaming`, or with several `arms` in `action_space=ee`. Until the
 container's converter records each episode's frame times, a job with `labels` installs one that does from GitHub at
 start.
+
+#### Training on the current command
+
+`label_command_fraction=0.5` makes half the frames of `pi05`, `pi0` or `smolvla` train on their current command,
+the text of the `subtask` span they are in, instead of the full task. The choice is fixed per frame. On such a frame
+the steps of the action chunk past the command's end are marked in `action_is_pad`: its span's `end_time`, or the
+next span's start if that is sooner. A frame between the two keeps the command, and only its current step counts.
+Motion labels aren't used.
+
+The marked steps don't count in the loss, and their target actions, which are also model input, are replaced by
+the last counted one. The mean is over counted steps, so a frame with one step left weighs one step. Full-task
+frames train as they do without this option. It can't be combined with `extra`'s `policy.compile_model` or
+`policy.rtc_training_max_delay`.
+
+Episodes that have commands but no full task carry a placeholder task, listed in the package's
+`command_tasks.json`, a JSON list of task strings:
+
+```json
+["follow the current command"]
+```
+
+Their frames always train on the command, and the placeholder needs no rows in `task_paraphrases.parquet`; every other
+task still does. The placeholder must never reach the policy as text, so the job stops if the file is present and
+`label_command_fraction` is 0, or if a placeholder is also a subtask or a wording. One package can serve a subset of
+its episodes: a listed task that no episode has only logs a warning if every other task has a rewording, and otherwise
+stops the job, since it may be misspelt. The job also stops if a command has fewer than 500 frames to train on. Only the
+episodes LeRobot trains on count: `dataset.eval_split` (0.1 unless `extra` changes it) holds out the last
+`ceil(eval_split × n)` of each task's `n` episodes, so at least one per task, and all command-only episodes with the
+same placeholder count as one task. For that count, a point (` at [112, 87]`) is removed and block colours (red, green,
+blue) and bin colours (grey, yellow) are counted together. `train_metadata.json` adds `command_fraction`,
+`command_frames` (frames per command) and `command_share` (the share of training frames that use a command) to `labels`.
 
 ### Choosing a checkpoint: when to trust eval loss
 

@@ -36,6 +36,16 @@ def true_false(value: str) -> bool:
     return word == "true"
 
 
+def fraction(value: str) -> float:
+    try:
+        number = float(unquote(value))
+    except ValueError:
+        number = -1.0
+    if not 0 <= number <= 1:  # nan too
+        raise argparse.ArgumentTypeError(f"takes a number from 0 to 1, not {value!r}")
+    return number
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="model.training", allow_abbrev=False)
     for name in ("binary_data_file", "tabular_data_file", "sequences_file", "model_output_directory"):
@@ -77,6 +87,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="viam:<org_id>/<name>@<version>: a package of timed labels and task paraphrases")
     p.add_argument("--label_mode", type=unquote, default=None, choices=["language"],
                    help="what to do with --labels; they go together")
+    p.add_argument("--label_command_fraction", type=fraction, default=0.0,
+                   help="pi05, pi0, smolvla with --label_mode=language: the share of frames whose instruction is "
+                        "the current subtask label instead of the task")
     p.add_argument("--relative_actions", type=true_false, default=False,
                    help="pi0, pi05: learn each joint's offset from the current state; grippers stay absolute")
     p.add_argument("--extra", type=shell_words, default=[], help="raw lerobot-train flags; applied last")
@@ -118,7 +131,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         p.error("--labels and --label_mode go together: give both or neither")
     if a.labels is not None:
         check_labels(p, a)
+    if a.label_command_fraction and (a.label_mode != "language" or a.policy not in LABEL_POLICIES):
+        p.error(f"--label_command_fraction needs --label_mode=language and one of {', '.join(LABEL_POLICIES)}")
+    if a.label_command_fraction:
+        check_command_mask(p, a)
     return a
+
+
+def check_command_mask(p: argparse.ArgumentParser, a: argparse.Namespace) -> None:
+    """model.command_loss can't mask steps under these."""
+    extra = as_dict(a.extra)
+    for key, off in (("--policy.compile_model", "false"), ("--policy.rtc_training_max_delay", "0")):
+        if str(extra.get(key, off)).lower() != off:
+            p.error(f"--extra may not set {key} with --label_command_fraction above 0")
 
 
 def check_relative(p: argparse.ArgumentParser, a: argparse.Namespace) -> None:

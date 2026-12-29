@@ -6,9 +6,10 @@ so a missing or misplaced span silently trains on the wrong text: every mismatch
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -17,6 +18,7 @@ import pyarrow.parquet as pq
 
 logger = logging.getLogger("lerobot-training")
 SPANS_FILE, PARAPHRASES_FILE = "sequence_annotations.parquet", "task_paraphrases.parquet"
+COMMAND_TASKS_FILE = "command_tasks.json"
 MAX_GAP_S = 0.5
 KINDS = ("subtask", "motion")
 # Times are compared in whole microseconds, the labels' resolution: float epoch seconds are too coarse for equality.
@@ -29,6 +31,7 @@ class Row:
     kind: str
     frame: int  # within the episode
     text: str
+    end: int | None = field(default=None, compare=False)  # join(): the first frame at or past the span's end_time
 
 
 def _blank(text) -> bool:
@@ -76,6 +79,20 @@ def load_package(pkg_dir: Path) -> tuple[pd.DataFrame, dict[str, list[str]] | No
     return spans, paraphrases
 
 
+def load_command_tasks(pkg_dir: Path) -> set[str]:
+    """The placeholder tasks of command-only episodes; none without the file."""
+    path = _find(pkg_dir, COMMAND_TASKS_FILE)
+    if path is None:
+        return set()
+    try:
+        tasks = json.loads(path.read_text())
+    except ValueError as exc:
+        raise SystemExit(f"labels package: {path.name} is not JSON: {exc}") from exc
+    if not isinstance(tasks, list) or any(_blank(t) for t in tasks):
+        raise SystemExit(f"labels package: {path.name} must be a list of task strings")
+    return set(tasks)
+
+
 def _us(times: pd.Series) -> np.ndarray:
     return times.dt.as_unit("us").astype("int64").to_numpy()
 
@@ -106,7 +123,8 @@ def _rows(kind: str, spans: pd.DataFrame, ticks: np.ndarray, where: str) -> list
     if kind == "subtask":
         # Every frame has a subtask: the first one also covers the frames before it.
         frames[0] = 0
-    return [Row(kind, int(frame), text) for frame, text in zip(frames, spans["text"])]
+    ends = np.searchsorted(ticks, end)
+    return [Row(kind, int(frame), text, int(last)) for frame, text, last in zip(frames, spans["text"], ends)]
 
 
 def _episode_tags(tags: Iterable[str]) -> list[str]:
@@ -191,11 +209,23 @@ def join(spans: pd.DataFrame, episode_frames: list[tuple[str, list[str], list[fl
     return out
 
 
-def wordings(paraphrases: dict[str, list[str]] | None, tasks: Iterable[str]) -> dict[str, list[str]]:
-    """Each task's wordings, the canonical task first (LeRobot's rotation leaves it out unless listed)."""
+def wordings(paraphrases: dict[str, list[str]] | None, tasks: Iterable[str],
+             command_tasks: set[str] = frozenset()) -> dict[str, list[str]]:
+    """Each task's wordings, the canonical task first (LeRobot's rotation leaves it out unless listed).
+
+    A command-only task is a placeholder: it needs no rewording, and only itself stands for it until
+    model.commands puts the frame's command in its place.
+    """
     out = {}
     for task in tasks:
+        if task in command_tasks:
+            out[task] = [task]
+            continue
         if paraphrases is not None and task not in paraphrases:
             raise SystemExit(f"labels package: no paraphrases for task {task!r}; it has them for {sorted(paraphrases)}")
         out[task] = list(dict.fromkeys([task, *(paraphrases[task] if paraphrases else [])]))
+        for text in out[task]:
+            if text in command_tasks:
+                raise SystemExit(f"labels package: the placeholder task {text!r} is also a wording of {task!r}, so "
+                                 "it would reach the policy as text")
     return out
