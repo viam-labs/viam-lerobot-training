@@ -119,3 +119,49 @@ def refused(argv, msg, capsys):
 @pytest.mark.parametrize("extra", ["--policy.path=me/ckpt", "--policy.path me/ckpt"])
 def test_extra_policy_path_is_refused(extra, capsys):
     refused([*BASE, "--policy=smolvla", f"--extra='{extra}'"], "--pretrained", capsys)
+
+
+JOINT_GRIPPER = ["--policy=pi05", "--grippers=claw"]
+
+
+def test_relative_actions_is_off_by_default_and_takes_true_or_false():
+    assert parse_args(BASE).relative_actions is False
+    for value, expected in (("true", True), ("false", False), ("'True'", True), ('"false"', False)):
+        assert parse_args([*BASE, *JOINT_GRIPPER, f"--relative_actions={value}"]).relative_actions is expected
+    assert parse_args([*BASE, "--relative_actions=false"]).relative_actions is False  # any policy, when off
+
+
+@pytest.mark.parametrize("policy", ["pi0", "pi05"])
+def test_relative_actions_policies(policy):
+    assert parse_args([*BASE, f"--policy={policy}", "--relative_actions=true"]).relative_actions
+
+
+@pytest.mark.parametrize("bad, msg", [
+    (["--relative_actions=yes"], "true or false"),
+    (["--relative_actions=true"], "pi0, pi05"),  # act
+    (["--policy=smolvla", "--relative_actions=true"], "pi0, pi05"),
+    (["--policy=pi05", "--action_space=ee", "--relative_actions=true"], "rotation"),
+    (["--policy=pi05", "--extra=--policy.use_relative_actions=true"], "--relative_actions=true"),
+    (["--policy=pi05", "--extra=--policy.use_relative_actions True"], "--relative_actions=true"),
+    (["--policy=pi05", "--relative_actions=false", "--extra=--policy.use_relative_actions"], "--relative_actions=true"),
+    (["--policy=pi05", "--relative_actions=true", "--extra=--policy.use_relative_actions=false"],
+     "may not set --policy.use_relative_actions"),
+    (["--policy=pi05", "--relative_actions=true", "--extra=--policy.relative_exclude_joints=[]"],
+     "may not set --policy.relative_exclude_joints"),
+])
+def test_relative_actions_refusals(bad, msg, capsys):
+    with pytest.raises(SystemExit) as e:
+        parse_args(BASE + bad)
+    assert e.value.code == 2 and msg in capsys.readouterr().err
+
+
+def test_extra_may_still_say_relative_actions_are_off():
+    parse_args([*BASE, "--policy=pi05", "--extra=--policy.use_relative_actions=false"])
+
+
+@pytest.mark.parametrize("flag", ["--state_noise_std=0.2", "--state_dropout=0.25"])
+def test_relative_actions_refuse_a_perturbed_state(flag, capsys):
+    """state_aug changes observation.state before LeRobot subtracts it, so the targets would change with it."""
+    refused([*BASE, "--policy=pi05", "--relative_actions=true", flag], "observation.state", capsys)
+    assert parse_args([*BASE, "--policy=pi05", flag])
+    assert parse_args([*BASE, "--policy=pi05", "--relative_actions=true", flag.split("=")[0] + "=0"])

@@ -2,8 +2,9 @@
 
 A VLA that reads its position and task phase off the state (pi05 puts it in the prompt) can ignore
 the cameras: in closed loop it then acts where the state says, not where the block is. Training on a
-noisy, sometimes missing state pushes it to the images. Raw units, before normalization; the actions
-are untouched.
+noisy, sometimes missing state pushes it to the images. Raw units, before normalization. The actions
+are untouched as long as they are absolute: relative actions are computed later, from the state this
+returns, so their targets would move with it (args.py refuses the combination).
 """
 
 import os
