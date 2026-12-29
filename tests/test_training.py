@@ -3,6 +3,8 @@ import math
 import os
 import sys
 import time
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -299,3 +301,156 @@ def test_vla_smoke_on_gpu(tmp_path, policy, env):
         assert (out / "tokenizer").is_dir() and not (out / "adapter_config.json").exists()
         assert json.loads((out / "config.json").read_text())["dtype"] == "bfloat16"
     assert math.isfinite(json.loads((out / "train_metadata.json").read_text())["final_loss"])
+
+
+def run_stubbed(monkeypatch, tmp_path, *flags, events=None):
+    """main() with a stubbed converter and trainer; returns what each of them was asked to do."""
+    import subprocess
+
+    seen = {"events": [] if events is None else events}
+
+    def convert_stub(args, export_dir, dataset_root):
+        seen["events"].append("convert")
+        (dataset_root / "meta").mkdir(parents=True)
+        (dataset_root / "meta" / "info.json").write_text("{}")
+        return SimpleNamespace(episodes_written=2, frames_written=8, skipped=[], tasks_written={"pick"})
+
+    popen = subprocess.Popen
+
+    def spy(cmd, **kw):
+        seen["events"].append("train")
+        return popen(cmd, **kw)
+
+    monkeypatch.setattr(training.subprocess, "Popen", spy)
+    monkeypatch.setenv("FAKE_SCENARIO", json.dumps({"evals": [[10, 1.0]], "saves": [10], "hang": False}))
+    monkeypatch.setattr(training, "convert", convert_stub)
+    monkeypatch.setattr(training, "launch_cmd", lambda gpus: [sys.executable, "-c", FAKE_TRAIN])
+    monkeypatch.setattr(training, "watch", lambda *a, **k: watch(*a, **{**k, "poll": 0.05, "grace": 5}))
+    monkeypatch.setattr(training, "versions", lambda: seen["events"].append("versions") or {})
+    monkeypatch.setattr(training, "check_checkpoint", lambda a: None)  # would read the base from the Hub
+    monkeypatch.setattr(training.cloud, "gpu_count_and_diagnostics", lambda: 0)
+    monkeypatch.setattr(training.cloud, "check_components", lambda a: None)
+    monkeypatch.setattr(training.cloud, "resolve_export_dir", lambda a, w: w)
+    out = tmp_path / "out"
+    training.main([*DATA[:3], f"--model_output_directory={out}", "--arm=follower-arm", "--cameras=cam", *flags])
+    seen["meta"] = json.loads((out / "train_metadata.json").read_text())
+    return seen
+
+
+@pytest.mark.parametrize("flags", [["--state_noise_std=0.2"], ["--state_dropout=0.25"], []])
+def test_state_perturbation_warns_that_it_does_nothing(monkeypatch, tmp_path, caplog, flags):
+    run_stubbed(monkeypatch, tmp_path, "--policy=act", *flags)
+    warnings = [r.getMessage() for r in caplog.records
+                if r.levelname == "WARNING" and "no effect" in r.getMessage()]
+    assert len(warnings) == bool(flags)
+    assert all("--state_noise_std" in w and "--state_dropout" in w for w in warnings)
+
+
+def test_the_preflight_reads_the_pinned_revision(monkeypatch):
+    seen = []
+    monkeypatch.setattr(training, "checkpoint_config", lambda *a: seen.append(a) or {"type": "smolvla"})
+    training.check_checkpoint(parse_args([*DATA, "--policy=smolvla", "--extra=--policy.pretrained_revision=abc"]))
+    assert seen == [("lerobot/smolvla_base", "abc")]
+
+
+def test_main_replaces_action_stats_after_conversion_and_before_the_trainer(monkeypatch, tmp_path):
+    events = []
+    monkeypatch.setattr(training.relative, "write_action_stats",
+                        lambda root, flags: events.append("relative_stats") or seen_flags.extend(flags))
+    seen_flags = []
+    seen = run_stubbed(monkeypatch, tmp_path, "--policy=pi05", "--relative_actions=true", events=events)
+    assert events[-3:] == ["convert", "relative_stats", "train"]
+    assert "--policy.use_relative_actions=true" in seen_flags and "--policy.chunk_size=20" in seen_flags
+    assert seen["meta"]["relative_actions"] is True
+
+
+def test_main_leaves_the_stats_alone_without_relative_actions(monkeypatch, tmp_path):
+    monkeypatch.setattr(training.relative, "write_action_stats", lambda *a: pytest.fail("called"))
+    seen = run_stubbed(monkeypatch, tmp_path, "--policy=pi05")
+    assert seen["meta"]["relative_actions"] is False
+
+
+def relative_base(tmp_path, enabled, policy="pi05"):
+    """A base checkpoint whose saved preprocessor has the relative step on or off, or (None) no preprocessor."""
+    base = tmp_path / "base"
+    base.mkdir()
+    checkpoint(base, type=policy, chunk_size=50)
+    if enabled is not None:
+        steps = [{"registry_name": "to_batch_processor", "config": {}},
+                 {"registry_name": "relative_actions_processor", "config": {"enabled": enabled}}]
+        (base / "policy_preprocessor.json").write_text(json.dumps({"steps": steps}))
+    return str(base)
+
+
+def named_by(how, base):
+    return f"--pretrained={base}" if how == "pretrained" else f"--extra=--policy.pretrained_path={base}"
+
+
+@pytest.mark.parametrize("how", ["pretrained", "extra"])
+@pytest.mark.parametrize("policy", ["pi0", "pi05"])
+def test_a_relative_base_needs_relative_actions(tmp_path, policy, how):
+    base = relative_base(tmp_path, True, policy)
+    args = parse_args([*DATA, f"--policy={policy}", named_by(how, base)])
+    with pytest.raises(SystemExit, match="--relative_actions=true"):
+        training.check_checkpoint(args)
+    training.check_checkpoint(parse_args([*DATA, f"--policy={policy}", named_by(how, base), "--relative_actions=true"]))
+
+
+@pytest.mark.parametrize("enabled", [False, None], ids=["step disabled", "no preprocessor"])
+@pytest.mark.parametrize("relative", ["false", "true"])
+def test_an_absolute_base_is_accepted(tmp_path, enabled, relative):
+    base = relative_base(tmp_path, enabled)
+    training.check_checkpoint(
+        parse_args([*DATA, "--policy=pi05", f"--pretrained={base}", f"--relative_actions={relative}"]))
+
+
+def test_a_relative_base_stops_the_job_before_conversion(monkeypatch, tmp_path):
+    export = build_export(tmp_path, ["cam"], n_sequences=1)
+    monkeypatch.setattr(training, "convert", lambda *a: pytest.fail("converted"))
+    monkeypatch.setattr(training, "versions", lambda: {})
+    monkeypatch.setattr(training.cloud, "gpu_count_and_diagnostics", lambda: 0)
+    files = [f"--{k}={v}" for k, v in local_files(export).items()]
+    with pytest.raises(SystemExit, match="--relative_actions=true"):
+        training.main([*files, f"--model_output_directory={tmp_path / 'out'}", "--arm=follower-arm", "--cameras=cam",
+                       "--policy=pi05", f"--pretrained={relative_base(tmp_path, True)}"])
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_a_hub_bases_preprocessor_is_read_at_the_pinned_revision(monkeypatch, tmp_path, missing):
+    import huggingface_hub
+    from huggingface_hub.errors import RemoteEntryNotFoundError
+
+    local = Path(relative_base(tmp_path, True))
+    asked = []
+
+    def download(repo, filename, revision=None):
+        asked.append((repo, filename, revision))
+        if missing and filename == "policy_preprocessor.json":
+            raise RemoteEntryNotFoundError.__new__(RemoteEntryNotFoundError)
+        return str(local / filename)
+
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", download)
+    args = parse_args([*DATA, "--policy=pi05", "--pretrained=me/ckpt", "--extra=--policy.pretrained_revision=abc"])
+    if missing:
+        training.check_checkpoint(args)
+    else:
+        with pytest.raises(SystemExit, match="--relative_actions=true"):
+            training.check_checkpoint(args)
+    assert asked[-1] == ("me/ckpt", "policy_preprocessor.json", "abc")
+
+
+def test_a_hub_that_cannot_say_stops_the_job(monkeypatch, tmp_path):
+    """Offline or failing is not "the base has no preprocessor"."""
+    import huggingface_hub
+    from huggingface_hub.errors import LocalEntryNotFoundError
+
+    local = Path(relative_base(tmp_path, True))
+
+    def download(repo, filename, revision=None):
+        if filename == "policy_preprocessor.json":
+            raise LocalEntryNotFoundError("no connection")
+        return str(local / filename)
+
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", download)
+    with pytest.raises(SystemExit, match="policy_preprocessor.json"):
+        training.check_checkpoint(parse_args([*DATA, "--policy=pi05", "--pretrained=me/ckpt"]))

@@ -69,8 +69,9 @@ policy that follows whichever instruction it is given; ACT and diffusion ignore 
 | `checkpoint` | `best` for `act`, else `last` | `best` packages the checkpoint with the lowest `eval_loss`; `last` packages the final one. See [Choosing a checkpoint](#choosing-a-checkpoint-when-to-trust-eval-loss) |
 | `early_stop_patience` | (off) | stop after this many consecutive evals without improvement; opting in for diffusion, smolvla, pi0, pi05 or cosmos3 logs a warning, since their eval loss is a weak signal |
 | `early_stop_min_delta` | `0` | an eval improves only if `eval_loss < best - min_delta` |
-| `state_noise_std` | `0` | Gaussian noise added to `observation.state` in training, as a fraction of each dimension's std (e.g. `0.2`), so the policy leans on the cameras more |
-| `state_dropout` | `0` | probability that a sample's `observation.state` is replaced by the dataset mean (e.g. `0.25`) |
+| `state_noise_std` | `0` | Gaussian noise added to `observation.state` in training, as a fraction of each dimension's std (e.g. `0.2`), so the policy leans on the cameras more. **Currently has no effect** (a known bug: batched loading bypasses it); the job logs a warning |
+| `state_dropout` | `0` | probability that a sample's `observation.state` is replaced by the dataset mean (e.g. `0.25`). **Currently has no effect**, for the same reason; the job logs a warning |
+| `relative_actions` | `false` | `true` or `false`; for `pi0` and `pi05` with `action_space=joints`. See [Relative actions](#relative-actions) |
 | `extra` | unset | raw `lerobot-train` flags, applied last, e.g. `extra="'--policy.chunk_size 50 --policy.n_action_steps 50'"`. Put a space, not `=`, between a flag and its value: the viam CLI refuses a second `=` in an option, and commas. `--save_checkpoint` is rejected, and so is `--policy.path` (use `pretrained`) |
 
 To fine-tune from a model already in the Viam registry (for example a previous SmolVLA run), pass
@@ -88,6 +89,26 @@ they evaluate every 5000 steps (cosmos3_edge too; pi05 is LoRA: its adapter is a
 `eval_steps` through `extra` for any policy. A `save_freq` in `extra` is kept, but the best checkpoint can then only
 come from steps that have both a save and an eval. When `steps` is not a multiple of `eval_steps`, the final save has
 no eval and is never a `best` candidate.
+
+### Relative actions
+
+With `relative_actions=true` the policy predicts each joint's offset from the current state instead of its absolute
+position. Grippers stay absolute. The job turns on LeRobot's `use_relative_actions`, excludes each gripper's channel
+(`<gripper>.<gripper_key>`), and after conversion replaces the dataset's `action` statistics with those of the offsets
+over chunks of `chunk_size`, which `lerobot-train` doesn't do itself. For that reason `extra` can't turn relative
+actions on, or set `relative_exclude_joints` alongside this argument. `train_metadata.json` records
+`relative_actions`.
+
+Try it when a `pi0` or `pi05` fine-tune heads for the right thing but misses it by a few degrees: the range to predict
+is much smaller (2.4-4.4x on our demos). We have not measured whether it improves the success rate of either.
+
+Inference needs no setting: the packaged model's processors add the current state back to the offsets. A
+`viam-labs:vla:policy` with `rtc` on can't run such a model. A vla-inference-service version with that check refuses
+it; on one without, leave `rtc` off.
+
+It can't be combined with `state_noise_std` or `state_dropout`: the offsets are taken from `observation.state`, so
+changing the state would change the targets. To fine-tune `pi0` or `pi05` from a model that was trained with relative
+actions (`pretrained`), set `relative_actions=true` again: the job stops otherwise.
 
 ### Choosing a checkpoint: when to trust eval loss
 

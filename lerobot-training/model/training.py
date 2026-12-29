@@ -19,7 +19,7 @@ import time
 from importlib import metadata
 from pathlib import Path
 
-from model import cloud
+from model import cloud, relative
 from model.args import parse_args
 from model.earlystop import EarlyStop, stop_group, watch
 from model.metrics import METRICS_FILE, model_metrics, read_rows, summarize
@@ -86,7 +86,7 @@ def image_args(args: argparse.Namespace) -> dict:
     return {"image_size": args.image_size or 224, "image_pad": True}
 
 
-def checkpoint_config(base: str) -> dict:
+def checkpoint_config(base: str, revision: str | None = None) -> dict:
     """A checkpoint's parsed config.json, from a local directory or the Hub."""
     try:
         local = Path(base)
@@ -95,10 +95,32 @@ def checkpoint_config(base: str) -> dict:
         else:
             from huggingface_hub import hf_hub_download
 
-            config = Path(hf_hub_download(base, "config.json"))
+            config = Path(hf_hub_download(base, "config.json", revision=revision))
         return json.loads(config.read_text())
     except Exception as exc:
         raise SystemExit(f"Cannot read config.json for the base checkpoint {base}: {exc}") from exc
+
+
+def saved_relative_actions(base: str, revision: str | None = None) -> bool:
+    """Whether the base checkpoint's saved preprocessor turns actions into offsets; False without one."""
+    name = "policy_preprocessor.json"
+    try:
+        path = Path(base) / name
+        if not Path(base).is_dir():
+            from huggingface_hub import hf_hub_download
+            from huggingface_hub.errors import RemoteEntryNotFoundError
+
+            try:  # only the Hub's own "no such file": offline or failing must not pass for it
+                path = Path(hf_hub_download(base, name, revision=revision))
+            except RemoteEntryNotFoundError:
+                return False
+        if not path.is_file():
+            return False
+        steps = json.loads(path.read_text())["steps"]
+        return any(step.get("registry_name") == "relative_actions_processor" and step["config"].get("enabled")
+                   for step in steps)
+    except Exception as exc:
+        raise SystemExit(f"Cannot read {name} for the base checkpoint {base}: {exc}") from exc
 
 
 def check_checkpoint(args: argparse.Namespace) -> None:
@@ -107,7 +129,7 @@ def check_checkpoint(args: argparse.Namespace) -> None:
     base = flags.get("--policy.pretrained_path") or flags.get("--policy.path")
     if not base:
         return
-    config = checkpoint_config(base)
+    config = checkpoint_config(base, flags.get("--policy.pretrained_revision"))
     kind, want = config.get("type"), flags.get("--policy.type")
     if kind and want and kind != want:
         raise SystemExit(f"base checkpoint {base} is a {kind} checkpoint, but the policy is {want}")
@@ -115,6 +137,11 @@ def check_checkpoint(args: argparse.Namespace) -> None:
     chunk = flags.get("--policy.chunk_size") or config.get("chunk_size")  # the run's flags win over the base's
     if steps and isinstance(chunk, (int, str)) and int(steps) > int(chunk):
         raise SystemExit(f"--policy.n_action_steps={steps} exceeds the chunk size ({chunk}) of the run on {base}")
+    # lerobot-train loads pi0's and pi05's processors from the base, and overrides the relative step only to turn it
+    # on: left on, it would train offsets with the statistics of positions.
+    if (want in ("pi0", "pi05") and not args.relative_actions
+            and saved_relative_actions(base, flags.get("--policy.pretrained_revision"))):
+        raise SystemExit(f"base checkpoint {base} was trained with relative actions: add --relative_actions=true")
 
 
 def child_env(policy: str) -> dict:
@@ -138,6 +165,9 @@ def main(argv: list[str] | None = None) -> None:
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # a cancelled job unwinds through the child cleanup
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     faulthandler.enable()
+    if args.state_noise_std or args.state_dropout:
+        logger.warning("--state_noise_std and --state_dropout currently have no effect: batched loading bypasses "
+                       "them, so this run trains on the unchanged state (a known bug)")
     start = time.monotonic()
     gpus = cloud.gpu_count_and_diagnostics()
     args.vcodec = cloud.choose_vcodec(args.vcodec)
@@ -167,6 +197,8 @@ def main(argv: list[str] | None = None) -> None:
                              "binary_data/ sits next to the Parquet files.") from exc
         run_dir = work / "run"  # must not exist: lerobot-train refuses an existing output_dir
         flags = train_flags(args, dataset_root=work / "dataset", output_dir=run_dir) + cloud.shm_workers()
+        if args.relative_actions:
+            relative.write_action_stats(work / "dataset", flags)
         metrics_path = work / "metrics.jsonl"
         # The child runs `-m model.launch`; make `model` importable even when run from a checkout.
         # Skipped when installed (production): a site-packages copy must not be shadowed.
@@ -217,6 +249,7 @@ def main(argv: list[str] | None = None) -> None:
         "early_stop_patience": args.early_stop_patience,
         "gripper_normalized": None if args.gripper_open is None
         else {"open": args.gripper_open, "closed": args.gripper_closed},
+        "relative_actions": args.relative_actions,
         "wall_time_s": round(time.monotonic() - start), "versions": pkg_versions,
     }
     (out / "train_metadata.json").write_text(json.dumps(meta, indent=2) + "\n")

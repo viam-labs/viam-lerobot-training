@@ -248,6 +248,11 @@ def train_flags(args, *, dataset_root, output_dir, warn=True) -> list[str]:
             flags["--eval_steps"] = str(min(int(flags["--eval_steps"]), max(1, args.steps // 5)))
     if args.batch_size is not None:
         flags["--batch_size"] = str(args.batch_size)
+    if args.relative_actions:
+        # The grippers stay absolute, by their channel names: LeRobot's default, "gripper", misses one named `claw`.
+        flags["--policy.use_relative_actions"] = "true"
+        flags["--policy.relative_exclude_joints"] = json.dumps(
+            [f"{g}.{args.gripper_key}" for g in args.grippers], separators=(",", ":"))
     extra = as_dict(args.extra)
     flags.update(extra)
     if args.policy in COSMOS3:

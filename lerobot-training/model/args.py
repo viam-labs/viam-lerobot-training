@@ -8,6 +8,8 @@ from pathlib import Path
 
 from model.policies import as_dict
 
+RELATIVE_POLICIES = ("pi0", "pi05")
+
 
 def unquote(value: str) -> str:
     """Viam passes `--args=cameras="'a b'"` values through with the shell quotes still on."""
@@ -23,6 +25,13 @@ def words(value: str) -> list[str]:
 
 def shell_words(value: str) -> list[str]:
     return shlex.split(unquote(value))
+
+
+def true_false(value: str) -> bool:
+    word = unquote(value).lower()
+    if word not in ("true", "false"):
+        raise argparse.ArgumentTypeError(f"takes true or false, not {value!r}")
+    return word == "true"
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -62,6 +71,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="Gaussian noise on observation.state, as a fraction of each dimension's std")
     p.add_argument("--state_dropout", type=float, default=0.0,
                    help="probability a sample's observation.state is replaced by the dataset mean")
+    p.add_argument("--relative_actions", type=true_false, default=False,
+                   help="pi0, pi05: learn each joint's offset from the current state; grippers stay absolute")
     p.add_argument("--extra", type=shell_words, default=[], help="raw lerobot-train flags; applied last")
     a = p.parse_args(argv)
     if "--policy.path" in as_dict(a.extra):  # --policy.type is always sent, and LeRobot refuses both
@@ -96,4 +107,27 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         p.error("--action_space ee uses the follower's next pose: leave --action_source as next_state")
     if any(f == "--save_checkpoint" or f.startswith("--save_checkpoint=") for f in a.extra):
         p.error("--extra may not set --save_checkpoint: packaging needs the final checkpoint")
+    check_relative(p, a)
     return a
+
+
+def check_relative(p: argparse.ArgumentParser, a: argparse.Namespace) -> None:
+    extra = as_dict(a.extra)
+    if not a.relative_actions:
+        # LeRobot would train offsets normalized with the statistics of absolute positions, without a word.
+        if str(extra.get("--policy.use_relative_actions", "false")).lower() != "false":
+            p.error("--extra may not turn relative actions on: use --relative_actions=true, which also computes "
+                    "the statistics they need")
+        return
+    if a.policy not in RELATIVE_POLICIES:
+        p.error(f"--relative_actions is for {', '.join(RELATIVE_POLICIES)}, not {a.policy}")
+    if a.action_space != "joints":
+        p.error("--relative_actions needs --action_space=joints: subtracting one 6D rotation from another does not "
+                "give the rotation between them")
+    if a.state_noise_std or a.state_dropout:
+        p.error("--relative_actions can't be used with --state_noise_std or --state_dropout: each target is the "
+                "action minus observation.state, so changing the state changes what the policy learns to do")
+    for key in ("--policy.use_relative_actions", "--policy.relative_exclude_joints"):
+        if key in extra:
+            p.error(f"--extra may not set {key} with --relative_actions, which sets it and computes the statistics "
+                    "to match")

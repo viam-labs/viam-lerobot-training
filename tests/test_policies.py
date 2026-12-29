@@ -7,7 +7,7 @@ from model.policies import COSMOS3, CURATED, train_flags
 
 def args(**kw):
     base = dict(policy="act", pretrained=None, steps=None, batch_size=None, extra=[],
-                checkpoint="best", early_stop_patience=0)
+                checkpoint="best", early_stop_patience=0, relative_actions=False, grippers=[], gripper_key="position")
     return SimpleNamespace(**{**base, **kw})
 
 
@@ -265,3 +265,23 @@ def test_lora_hits_both_gemmas_the_vision_tower_and_the_projections():
     assert hit == expected  # so no lm_head, norm, embedding or patch embedding
     rank = int(CURATED["pi05"]["--peft.r"])
     assert sum(rank * (modules[n].in_features + modules[n].out_features) for n in hit) == 70_775_808
+
+
+def test_relative_actions_keep_exactly_the_grippers_channels_absolute():
+    f = train_flags(args(policy="pi05", relative_actions=True, grippers=["claw"]), dataset_root="/d", output_dir="/o")
+    assert flag(f, "--policy.use_relative_actions") == "true"
+    assert flag(f, "--policy.relative_exclude_joints") == '["claw.position"]'
+    f = train_flags(args(policy="pi0", relative_actions=True, grippers=["left", "right"], gripper_key="pos"),
+                    dataset_root="/d", output_dir="/o")
+    assert flag(f, "--policy.relative_exclude_joints") == '["left.pos","right.pos"]'
+
+
+def test_relative_actions_without_a_gripper_exclude_nothing():
+    """LeRobot's own default, ["gripper"], must not stay."""
+    f = train_flags(args(policy="pi05", relative_actions=True), dataset_root="/d", output_dir="/o")
+    assert flag(f, "--policy.relative_exclude_joints") == "[]"
+
+
+def test_no_relative_flags_when_off():
+    f = train_flags(args(policy="pi05", grippers=["claw"]), dataset_root="/d", output_dir="/o")
+    assert not any("relative" in x for x in f)
