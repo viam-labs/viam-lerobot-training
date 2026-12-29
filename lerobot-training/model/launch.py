@@ -9,13 +9,14 @@ before training starts.
 
 from lerobot.scripts import lerobot_train
 
-from model import state_aug
+from model import paraphrase, state_aug
 from model.metrics import ViamLogger
 
 if not hasattr(lerobot_train, "TrackioLogger"):
     raise AttributeError("lerobot_train.TrackioLogger is gone: update model.launch for the new logger seam")
 lerobot_train.TrackioLogger = ViamLogger
 state_aug.install()
+paraphrase.install()
 
 if __name__ == "__main__":
     lerobot_train.main()

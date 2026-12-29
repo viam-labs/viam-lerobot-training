@@ -7,7 +7,9 @@ import shlex
 from pathlib import Path
 
 from model.policies import as_dict
+from model.viam_package import parse_ref
 
+LABEL_POLICIES = ("pi05", "pi0", "smolvla")  # read a plain task string
 RELATIVE_POLICIES = ("pi0", "pi05")
 
 
@@ -71,6 +73,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="Gaussian noise on observation.state, as a fraction of each dimension's std")
     p.add_argument("--state_dropout", type=float, default=0.0,
                    help="probability a sample's observation.state is replaced by the dataset mean")
+    p.add_argument("--labels", type=unquote, default=None,
+                   help="viam:<org_id>/<name>@<version>: a package of timed labels and task paraphrases")
+    p.add_argument("--label_mode", type=unquote, default=None, choices=["language"],
+                   help="what to do with --labels; they go together")
     p.add_argument("--relative_actions", type=true_false, default=False,
                    help="pi0, pi05: learn each joint's offset from the current state; grippers stay absolute")
     p.add_argument("--extra", type=shell_words, default=[], help="raw lerobot-train flags; applied last")
@@ -108,6 +114,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     if any(f == "--save_checkpoint" or f.startswith("--save_checkpoint=") for f in a.extra):
         p.error("--extra may not set --save_checkpoint: packaging needs the final checkpoint")
     check_relative(p, a)
+    if (a.labels is None) != (a.label_mode is None):
+        p.error("--labels and --label_mode go together: give both or neither")
+    if a.labels is not None:
+        check_labels(p, a)
     return a
 
 
@@ -131,3 +141,17 @@ def check_relative(p: argparse.ArgumentParser, a: argparse.Namespace) -> None:
         if key in extra:
             p.error(f"--extra may not set {key} with --relative_actions, which sets it and computes the statistics "
                     "to match")
+
+
+def check_labels(p: argparse.ArgumentParser, a: argparse.Namespace) -> None:
+    try:
+        parse_ref(a.labels)
+    except SystemExit as exc:
+        p.error(f"--labels: {exc}")
+    if a.policy not in LABEL_POLICIES:
+        p.error(f"--label_mode=language is for {', '.join(LABEL_POLICIES)}, not {a.policy}")
+    # The wording swap doesn't cover streaming datasets: they would train on the unswapped tasks without a word.
+    if str(as_dict(a.extra).get("--dataset.streaming", "false")).lower() != "false":
+        p.error("--labels can't be used with --extra's dataset.streaming")
+    if a.action_space == "ee" and len(a.arms) > 1:  # the converter --labels needs can't write this yet
+        p.error("--labels can't be used with several --arms and --action_space=ee")

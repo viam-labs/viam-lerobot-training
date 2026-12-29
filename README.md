@@ -71,6 +71,8 @@ policy that follows whichever instruction it is given; ACT and diffusion ignore 
 | `early_stop_min_delta` | `0` | an eval improves only if `eval_loss < best - min_delta` |
 | `state_noise_std` | `0` | Gaussian noise added to `observation.state` in training, as a fraction of each dimension's std (e.g. `0.2`), so the policy leans on the cameras more. **Currently has no effect** (a known bug: batched loading bypasses it); the job logs a warning |
 | `state_dropout` | `0` | probability that a sample's `observation.state` is replaced by the dataset mean (e.g. `0.25`). **Currently has no effect**, for the same reason; the job logs a warning |
+| `labels` | unset | `viam:<org_id>/<name>@<version>`: a package of timed labels and task paraphrases, see [Language labels](#language-labels). Needs `label_mode` |
+| `label_mode` | unset | `language`, the only mode. Needs `labels` |
 | `relative_actions` | `false` | `true` or `false`; for `pi0` and `pi05` with `action_space=joints`. See [Relative actions](#relative-actions) |
 | `extra` | unset | raw `lerobot-train` flags, applied last, e.g. `extra="'--policy.chunk_size 50 --policy.n_action_steps 50'"`. Put a space, not `=`, between a flag and its value: the viam CLI refuses a second `=` in an option, and commas. `--save_checkpoint` is rejected, and so is `--policy.path` (use `pretrained`) |
 
@@ -109,6 +111,46 @@ it; on one without, leave `rtc` off.
 It can't be combined with `state_noise_std` or `state_dropout`: the offsets are taken from `observation.state`, so
 changing the state would change the targets. To fine-tune `pi0` or `pi05` from a model that was trained with relative
 actions (`pretrained`), set `relative_actions=true` again: the job stops otherwise.
+
+### Language labels
+
+`labels=viam:<org_id>/<name>@<version>,label_mode=language` trains on reworded tasks from a package of labels, for
+`policy=pi05`, `pi0` or `smolvla`. The labels are an ML model package in the Viam registry, downloaded
+with the job's `API_KEY`/`API_KEY_ID`, holding these files. Each sequence in the dataset needs one tag
+`episode:<id>`, unique in the dataset, which is how the labels name it.
+
+`sequence_annotations.parquet`, one row per labelled span:
+
+| column | type | meaning |
+|---|---|---|
+| `episode` | string | the sequence's `episode:<id>` tag |
+| `kind` | string | `subtask` or `motion` |
+| `text` | string | e.g. `pick up the red block` |
+| `start_time`, `end_time` | timestamp, microseconds, UTC | on the same clock as capture |
+| `camera` | string, null | null for both kinds |
+
+`task_paraphrases.parquet`, one row per wording. It needs at least one rewording, since the wordings are all the policy
+takes from the package:
+
+| column | type | meaning |
+|---|---|---|
+| `task` | string | exactly the sequence's task string |
+| `text` | string | another way of saying it |
+
+Every episode needs subtask labels; motion labels are optional. A span applies from its start until the next span of
+its kind. The job stops, naming the episode, if an episode has no labels or no unique tag, spans of a kind overlap or
+start on the same frame, a frame is more than 0.5 s from every span of a kind the episode has, a span ended more than
+0.5 s before the first frame it would label, a kind is unknown, a text is empty, `camera` is set, or the paraphrase
+file exists but lacks one of the dataset's tasks. Labels for episodes that aren't in the dataset are ignored. Before
+conversion, the job logs a warning naming sequences without exactly one unique `episode:` tag or without labels.
+
+The wordings are swapped in for the task as samples load. That is all the labels change for now: the subtask and motion
+labels are checked, but none of their text reaches the policy.
+`train_metadata.json` records `labels`: the package and the paraphrases per task.
+
+`labels` can't be combined with `extra`'s `dataset.streaming`, or with several `arms` in `action_space=ee`. Until the
+container's converter records each episode's frame times, a job with `labels` installs one that does from GitHub at
+start.
 
 ### Choosing a checkpoint: when to trust eval loss
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import faulthandler
+import importlib
 import json
 import logging
 import os
@@ -19,16 +20,53 @@ import time
 from importlib import metadata
 from pathlib import Path
 
-from model import cloud, relative
+from model import cloud, labels, paraphrase, relative
 from model.args import parse_args
 from model.earlystop import EarlyStop, stop_group, watch
 from model.metrics import METRICS_FILE, model_metrics, read_rows, summarize
 from model.package import package
 from model.policies import DATASET_REPO_ID, train_flags
-from model.viam_package import resolve_pretrained
+from model.viam_package import download_package, resolve_pretrained
 
 logger = logging.getLogger("lerobot-training")
 PACKAGE_DIR = Path(__file__).resolve().parents[1]  # the dir holding `model/`
+CONVERTER = ("viam-sequence-to-lerobot @ git+https://github.com/viam-labs/viam-sequence-to-lerobot"
+             "@fcb96ff60e8e5f6e8d6b905392d62d90322ef822")
+
+
+def ensure_converter() -> None:
+    """--labels needs ConversionSummary.episode_frames, which the container's converter lacks: install one
+    that has it. Temporary, remove once the container ships the field."""
+    # In a subprocess: an import here would keep the old converter loaded.
+    check = ("from viam_sequence_to_lerobot.convert import ConversionSummary as S; "
+             "print('episode_frames' in S.__dataclass_fields__)")
+    found = subprocess.run([sys.executable, "-c", check], capture_output=True, text=True)
+    if found.returncode:
+        raise SystemExit(f"--labels: cannot import the converter:\n{found.stderr[-2000:]}")
+    if found.stdout.split()[-1] == "True":
+        return
+    logger.info("--labels: installing %s", CONVERTER)
+    if subprocess.run([sys.executable, "-m", "pip", "install", "--no-deps", CONVERTER]).returncode:
+        raise SystemExit("--labels: cannot install the converter; see pip's output above")
+    importlib.invalidate_caches()
+
+
+def check_rewordings(policy: str, paraphrases) -> None:
+    """Stop if the policy would get nothing from the labels: the rewordings are all it takes."""
+    if not any(text != task for task, texts in (paraphrases or {}).items() for text in texts):
+        raise SystemExit(f"labels package: {labels.PARAPHRASES_FILE} has no rewording; {policy} needs one")
+
+
+def apply_labels(args: argparse.Namespace, summary, work: Path, spans, paraphrases) -> tuple[dict, dict]:
+    """Match the labels to work/dataset; returns (their metadata, the trainer's extra environment)."""
+    labels.join(spans, summary.episode_frames)  # for its checks: no policy reads the labelled text
+    words = labels.wordings(paraphrases, sorted(summary.tasks_written))
+    check_rewordings(args.policy, paraphrases)
+    path = work / "paraphrases.json"  # model.launch swaps the wording as samples load
+    path.write_text(json.dumps(words))
+    meta = {"package": args.labels, "paraphrases": {task: len(wordings) - 1 for task, wordings in words.items()}}
+    logger.info("labels: paraphrases per task %s", meta["paraphrases"])
+    return meta, {paraphrase.ENV: str(path)}
 
 
 def versions() -> dict[str, str]:
@@ -173,6 +211,8 @@ def main(argv: list[str] | None = None) -> None:
     args.vcodec = cloud.choose_vcodec(args.vcodec)
     if args.workers is None and image_args(args)["image_size"]:
         args.workers = max(1, (os.cpu_count() or 2) // 2)
+    if args.labels:
+        ensure_converter()  # before versions(), so the metadata records the converter used
     pkg_versions = versions()  # up front: a missing package must not throw away a finished run
     out = args.model_output_directory
     out.mkdir(parents=True, exist_ok=True)
@@ -183,6 +223,14 @@ def main(argv: list[str] | None = None) -> None:
     args.pretrained = resolve_pretrained(args.pretrained, Path(tempfile.mkdtemp(prefix="base-")))
     args.pretrained = local_base(args.pretrained, args.policy)
     check_checkpoint(args)        # pre-flight: before the slow conversion
+    package_labels = None
+    if args.labels:  # also before conversion, so a bad package fails early
+        with tempfile.TemporaryDirectory(prefix="labels-") as dest:
+            pkg_dir = download_package(args.labels, Path(dest))
+            package_labels = labels.load_package(pkg_dir)
+        spans, paraphrases = package_labels
+        check_rewordings(args.policy, paraphrases)
+        labels.warn_tags(args.sequences_file, spans)
     with tempfile.TemporaryDirectory(prefix="lerobot-") as tmp:
         work = Path(tmp)
         export_dir = cloud.resolve_export_dir(args, work)
@@ -195,8 +243,11 @@ def main(argv: list[str] | None = None) -> None:
                 raise
             raise SystemExit(f"{exc}\nIf every sequence reports 'no frames from camera', check that "
                              "binary_data/ sits next to the Parquet files.") from exc
+        labels_meta, labels_env = None, {}
         run_dir = work / "run"  # must not exist: lerobot-train refuses an existing output_dir
         flags = train_flags(args, dataset_root=work / "dataset", output_dir=run_dir) + cloud.shm_workers()
+        if package_labels:
+            labels_meta, labels_env = apply_labels(args, summary, work, *package_labels)
         if args.relative_actions:
             relative.write_action_stats(work / "dataset", flags)
         metrics_path = work / "metrics.jsonl"
@@ -211,7 +262,8 @@ def main(argv: list[str] | None = None) -> None:
         proc = subprocess.Popen(launch_cmd(gpus) + flags, start_new_session=True,
                                 env={**os.environ, "VIAM_METRICS_PATH": str(metrics_path), "PYTHONPATH": pythonpath,
                                      "VIAM_STATE_NOISE_STD": str(args.state_noise_std),
-                                     "VIAM_STATE_DROPOUT": str(args.state_dropout), **child_env(args.policy)})
+                                     "VIAM_STATE_DROPOUT": str(args.state_dropout), **child_env(args.policy),
+                                     **labels_env})
         try:
             stop_step, saved_best = watch(proc, metrics_path, run_dir / "checkpoints", es,
                                          prune_old=args.checkpoint == "best" or args.early_stop_patience > 0)
@@ -249,6 +301,7 @@ def main(argv: list[str] | None = None) -> None:
         "early_stop_patience": args.early_stop_patience,
         "gripper_normalized": None if args.gripper_open is None
         else {"open": args.gripper_open, "closed": args.gripper_closed},
+        "labels": labels_meta,
         "relative_actions": args.relative_actions,
         "wall_time_s": round(time.monotonic() - start), "versions": pkg_versions,
     }
