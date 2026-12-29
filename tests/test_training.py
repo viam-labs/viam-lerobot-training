@@ -337,6 +337,15 @@ def run_stubbed(monkeypatch, tmp_path, *flags, events=None):
     return seen
 
 
+@pytest.mark.parametrize("flags", [["--state_noise_std=0.2"], ["--state_dropout=0.25"], []])
+def test_state_perturbation_warns_that_it_does_nothing(monkeypatch, tmp_path, caplog, flags):
+    run_stubbed(monkeypatch, tmp_path, "--policy=act", *flags)
+    warnings = [r.getMessage() for r in caplog.records
+                if r.levelname == "WARNING" and "no effect" in r.getMessage()]
+    assert len(warnings) == bool(flags)
+    assert all("--state_noise_std" in w and "--state_dropout" in w for w in warnings)
+
+
 def test_the_preflight_reads_the_pinned_revision(monkeypatch):
     seen = []
     monkeypatch.setattr(training, "checkpoint_config", lambda *a: seen.append(a) or {"type": "smolvla"})

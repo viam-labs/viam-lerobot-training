@@ -165,6 +165,9 @@ def main(argv: list[str] | None = None) -> None:
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # a cancelled job unwinds through the child cleanup
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     faulthandler.enable()
+    if args.state_noise_std or args.state_dropout:
+        logger.warning("--state_noise_std and --state_dropout currently have no effect: batched loading bypasses "
+                       "them, so this run trains on the unchanged state (a known bug)")
     start = time.monotonic()
     gpus = cloud.gpu_count_and_diagnostics()
     args.vcodec = cloud.choose_vcodec(args.vcodec)

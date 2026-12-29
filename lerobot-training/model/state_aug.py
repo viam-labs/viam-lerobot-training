@@ -5,6 +5,9 @@ the cameras: in closed loop it then acts where the state says, not where the blo
 noisy, sometimes missing state pushes it to the images. Raw units, before normalization. The actions
 are untouched as long as they are absolute: relative actions are computed later, from the state this
 returns, so their targets would move with it (args.py refuses the combination).
+
+Known bug: only __getitem__ is wrapped, and torch's batched loading calls __getitems__, so neither setting has
+any effect in training. training.py warns when one is set.
 """
 
 import os
