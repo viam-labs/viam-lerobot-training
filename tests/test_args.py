@@ -108,3 +108,14 @@ def test_bad_arms_exit_2(bad, msg, capsys):
     with pytest.raises(SystemExit) as e:
         parse_args(BASE[:-2] + ["--cameras=a"] + bad)
     assert e.value.code == 2 and msg in capsys.readouterr().err
+
+
+def refused(argv, msg, capsys):
+    with pytest.raises(SystemExit) as e:
+        parse_args(argv)
+    assert e.value.code == 2 and msg in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("extra", ["--policy.path=me/ckpt", "--policy.path me/ckpt"])
+def test_extra_policy_path_is_refused(extra, capsys):
+    refused([*BASE, "--policy=smolvla", f"--extra='{extra}'"], "--pretrained", capsys)

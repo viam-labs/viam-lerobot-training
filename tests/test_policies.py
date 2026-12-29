@@ -133,6 +133,8 @@ def test_every_flag_parses_with_lerobots_config(policy):
 
         assert cfg.policy.dtype == torch.float32 and cfg.parallelism.dp_shard == 2
         assert cfg.accelerator.fsdp.mixed_precision_policy.param_dtype in ("bfloat16", torch.bfloat16)
+    if policy == "pi05":
+        assert cfg.peft.target_modules == CURATED[policy]["--peft.target_modules"], "one regex, not mangled"
     if policy == "groot":
         assert cfg.policy.base_model_path == "nvidia/GR00T-N1.7-3B" and cfg.policy.chunk_size == 16
         import torch
@@ -225,3 +227,41 @@ def test_act_skips_ddp_unused_parameter_search():
                 "--accelerator.ddp.find_unused_parameters") == "false"
     f = train_flags(args(extra=["--accelerator.ddp.find_unused_parameters=true"]), dataset_root="/d", output_dir="/o")
     assert flag(f, "--accelerator.ddp.find_unused_parameters") == "true"
+
+
+def test_extra_overrides_the_lora_targets():
+    f = train_flags(args(policy="pi05", extra=["--peft.target_modules=(a|b)"]), dataset_root="/d", output_dir="/o")
+    assert flag(f, "--peft.target_modules") == "(a|b)"
+
+
+@pytest.mark.lerobot
+def test_lora_hits_both_gemmas_the_vision_tower_and_the_projections():
+    """PEFT full-matches a string target_modules against module names. Built on meta: no weights."""
+    import re
+
+    import torch
+    from lerobot.policies.pi05.configuration_pi05 import PI05Config
+    from lerobot.policies.pi05.modeling_pi05 import PI05Pytorch
+
+    with torch.device("meta"):  # the torch module alone: the policy around it moves it to a real device
+        model = PI05Pytorch(PI05Config(device="cpu"))
+    modules = {f"model.{n}": m for n, m in model.named_modules()}  # as PEFT sees them, wrapping the policy
+    target = CURATED["pi05"]["--peft.target_modules"]
+    hit = {n for n in modules if re.fullmatch(target, n)}
+
+    root = "model.paligemma_with_expert"
+    paligemma = f"{root}.paligemma.model"
+    [vision] = [n for n in modules if re.fullmatch(rf"{re.escape(paligemma)}\.vision_tower\..*encoder\.layers", n)]
+    gemma = [f"self_attn.{p}_proj" for p in "qkvo"] + [f"mlp.{p}_proj" for p in ("gate", "up", "down")]
+    siglip = [f"self_attn.{p}_proj" for p in ("q", "k", "v", "out")] + ["mlp.fc1", "mlp.fc2"]
+    expected = {f"model.{n}" for n in ("action_in_proj", "action_out_proj", "time_mlp_in", "time_mlp_out")}
+    expected.add(f"{paligemma}.multi_modal_projector.linear")
+    for layers, depth, leaves in ((f"{paligemma}.language_model.layers", 18, gemma),
+                                  (f"{root}.gemma_expert.model.layers", 18, gemma),
+                                  (vision, 27, siglip)):
+        assert len(modules[layers]) == depth
+        expected |= {f"{layers}.{i}.{leaf}" for i in range(depth) for leaf in leaves}
+
+    assert hit == expected  # so no lm_head, norm, embedding or patch embedding
+    rank = int(CURATED["pi05"]["--peft.r"])
+    assert sum(rank * (modules[n].in_features + modules[n].out_features) for n in hit) == 70_775_808

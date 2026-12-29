@@ -6,6 +6,8 @@ import argparse
 import shlex
 from pathlib import Path
 
+from model.policies import as_dict
+
 
 def unquote(value: str) -> str:
     """Viam passes `--args=cameras="'a b'"` values through with the shell quotes still on."""
@@ -62,6 +64,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="probability a sample's observation.state is replaced by the dataset mean")
     p.add_argument("--extra", type=shell_words, default=[], help="raw lerobot-train flags; applied last")
     a = p.parse_args(argv)
+    if "--policy.path" in as_dict(a.extra):  # --policy.type is always sent, and LeRobot refuses both
+        p.error("--extra may not set --policy.path: name the base checkpoint with --pretrained")
     if a.checkpoint is None:
         a.checkpoint = "best" if a.policy == "act" else "last"
     if a.early_stop_patience < 0:
