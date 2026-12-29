@@ -1,4 +1,5 @@
 pyarrow
 pytest>=8
 numpy
+pandas
 pillow
