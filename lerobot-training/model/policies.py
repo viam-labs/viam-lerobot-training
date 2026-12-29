@@ -209,7 +209,7 @@ GENERATIVE = {"diffusion", "smolvla", "pi0", "pi05", "groot", "xvla", *COSMOS3}
 BASE_FLAGS = ("--policy.path", "--policy.pretrained_path")
 
 
-def _as_dict(flags: list[str]) -> dict[str, str | None]:
+def as_dict(flags: list[str]) -> dict[str, str | None]:
     out: dict[str, str | None] = {}
     key = None
     for f in flags:
@@ -224,7 +224,7 @@ def _as_dict(flags: list[str]) -> dict[str, str | None]:
 
 
 def _value(flags: list[str], key: str) -> str | None:
-    """A flag's value in a rendered list (_as_dict already folded `--k v` into `--k=v`)."""
+    """A flag's value in a rendered list (as_dict already folded `--k v` into `--k=v`)."""
     for f in flags:
         if f.startswith(key + "="):
             return f.partition("=")[2]
@@ -248,7 +248,7 @@ def train_flags(args, *, dataset_root, output_dir, warn=True) -> list[str]:
             flags["--eval_steps"] = str(min(int(flags["--eval_steps"]), max(1, args.steps // 5)))
     if args.batch_size is not None:
         flags["--batch_size"] = str(args.batch_size)
-    extra = _as_dict(args.extra)
+    extra = as_dict(args.extra)
     flags.update(extra)
     if args.policy in COSMOS3:
         # The LR decays to zero at scheduler_decay_steps (default 16k) after a 500-step warmup, but LeRobot's

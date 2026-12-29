@@ -71,13 +71,15 @@ policy that follows whichever instruction it is given; ACT and diffusion ignore 
 | `early_stop_min_delta` | `0` | an eval improves only if `eval_loss < best - min_delta` |
 | `state_noise_std` | `0` | Gaussian noise added to `observation.state` in training, as a fraction of each dimension's std (e.g. `0.2`), so the policy leans on the cameras more |
 | `state_dropout` | `0` | probability that a sample's `observation.state` is replaced by the dataset mean (e.g. `0.25`) |
-| `extra` | unset | raw `lerobot-train` flags, applied last, e.g. `extra="'--policy.chunk_size=50 --policy.n_action_steps=50'"`. `--save_checkpoint` is rejected |
+| `extra` | unset | raw `lerobot-train` flags, applied last, e.g. `extra="'--policy.chunk_size 50 --policy.n_action_steps 50'"`. Put a space, not `=`, between a flag and its value: the viam CLI refuses a second `=` in an option, and commas. `--save_checkpoint` is rejected, and so is `--policy.path` (use `pretrained`) |
 
 To fine-tune from a model already in the Viam registry (for example a previous SmolVLA run), pass
 `pretrained=viam:<org_id>/<model_name>@<version>`. The job downloads the package with its own `API_KEY`/`API_KEY_ID`
 and uses the folder holding its `config.json` as the base checkpoint.
 
-Every run holds out 10% of episodes and reports `eval_loss` next to the training loss.
+Every run holds out 10% of each task's episodes (at least one per task) and reports `eval_loss` next to the training loss.
+To hold none out, `extra` needs `--dataset.eval_split 0` and `--eval_steps 0` together: with `eval_split=0` alone,
+LeRobot stops the job after conversion.
 
 With `checkpoint=best`, eval loss picks the checkpoint and can stop the run (`early_stop_patience`). Checkpoints are
 saved at every eval (`save_freq` follows `eval_steps`, 1000 unless `extra` changes it), and only the best and the
@@ -119,14 +121,14 @@ lengths (or versions), deploy each to `vla:policy`, and compare task success ove
 | `pi05` | `lerobot/pi05_base` | LoRA (rank 32, alpha 32, lr 2.5e-4 decaying to 2.5e-5) on the [wide targets](#lora-targets-for-pi05), 70.8M params: 2.92 s/step and 17.7 GB per GPU at batch 16 per GPU on A100s. LeRobot's narrower default targets took 1.45 s/step and 12.5 GB; the [`extra` that restores them](#lora-targets-for-pi05) is below. A full fine-tune does not fit one 40 GB GPU; the adapter is merged at packaging and saved in bf16. Chunk 20 / 20 steps (2 s at 10 Hz; LeRobot's LIBERO recipe is 50/10). The recipe sets bf16 and gradient checkpointing (the config defaults to float32 without it, which ran out of memory on a 40 GB A100 at batch 16 and 32 per device). Use `batch_size=16` per device (32 on 2 GPUs) until 32 is confirmed to fit on 40 GB; jobs can land on 40 GB GPUs. Size `steps` by epochs, e.g. about 10 epochs (LeRobot's LIBERO recipe is about 7). Needs the full container: the gated PaliGemma tokenizer is cached there |
 | `cosmos3` | `lerobot/Cosmos3-Nano` | policy type `cosmos3_nano`; bf16, gradient checkpointing. 16.5B params: needs 80 GB GPUs (LoRA at batch 4 needs 64 GB); use `cosmos3_edge` on 40 GB. Selecting it logs a warning |
 | `cosmos3_edge` | `lerobot/Cosmos3-Edge` | LoRA (rank 16, alpha 32, lr 5e-4), `use_state` on, chunk 16, bf16. Leaving out `steps` now defaults to 16000, and the lr schedule (warmup `min(500, steps/10)`, decay to `steps`) follows it unless `extra` sets them. `view_description`'s default assumes the camera order "third-person then wrist": pass cameras in that order |
-| `cosmos3_edge_full` | `lerobot/Cosmos3-Edge` | `cosmos3_edge` without LoRA: every weight trained in bf16 at the recipe's lr 5e-5 (float32 weights, grads and Adam state need ~42 GB per GPU). Add `--ema.type=…` in `extra` to train EMA weights; packaging then ships `pretrained_model_ema` |
+| `cosmos3_edge_full` | `lerobot/Cosmos3-Edge` | `cosmos3_edge` without LoRA: every weight trained in bf16 at the recipe's lr 5e-5 (float32 weights, grads and Adam state need ~42 GB per GPU). Add `--ema.type …` in `extra` to train EMA weights; packaging then ships `pretrained_model_ema` |
 | `cosmos3_edge_full_fp32` | `lerobot/Cosmos3-Edge` | The same full fine-tune with float32 master weights, FSDP2 sharded over **exactly 2 GPUs** (`--parallelism.dp_shard=2`), bf16 compute and reduction |
 | `groot` | `nvidia/GR00T-N1.7-3B` | GR00T N1.7 (Cosmos-Reason2-2B backbone). LeRobot's defaults: LLM and vision tower frozen, projector and action head tuned; GR00T normalizes state and action itself. Chunk 16 (its native horizon is 40), 20000 steps, eval every 5000. GR00T stacks its cameras into one array, so every camera is padded to `image_size` x `image_size` (224 unless set), black on the left and top; deploy it with the controller's `image_fit: "pad"`. Needs the full container: the gated Cosmos-Reason2-2B processor files are cached there. The job downloads GR00T's 6.9 GB of weights at start |
 | `xvla` | `lerobot/xvla-base` | X-VLA 0.9B (Florence-2 backbone), LeRobot's fine-tune recipe: everything trained, bf16, 20000 steps, eval every 5000. The base's architecture fields are pinned (its Florence-2 config, `max_state_dim` and `max_action_dim` 20, so at most 20 state and action dims: two arms by joints fit, three don't; three views resized and padded to 224x224 inside the model, so no `image_pad` is needed). `action_mode=auto` (plain MSE over our action channels) rather than `ee6d`, whose fixed layout expects metres and BCE grippers; state and action are MEAN_STD-normalized. Chunk 30 (the base's), language padded to 64 tokens |
 
 `evo1` is not curated: its recipe is two-stage (stage 1 from `--policy.type=evo1`, stage 2 from the stage-1
 output) and there is no released LeRobot-format base checkpoint. Use `policy=evo1` with `extra` for the flags you need,
-e.g. `policy=evo1,extra="'--policy.pretrained_path=<stage1-output> ...'"`. Any other LeRobot policy type works the same way.
+e.g. `policy=evo1,extra="'--policy.pretrained_path <stage1-output> ...'"`. Any other LeRobot policy type works the same way.
 
 #### LoRA targets for pi05
 
