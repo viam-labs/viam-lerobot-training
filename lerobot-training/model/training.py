@@ -20,12 +20,12 @@ import time
 from importlib import metadata
 from pathlib import Path
 
-from model import cloud, labels, paraphrase, relative
+from model import cloud, commands, labels, paraphrase, relative
 from model.args import parse_args
 from model.earlystop import EarlyStop, stop_group, watch
 from model.metrics import METRICS_FILE, model_metrics, read_rows, summarize
 from model.package import package
-from model.policies import DATASET_REPO_ID, train_flags
+from model.policies import DATASET_REPO_ID, as_dict, train_flags
 from model.viam_package import download_package, resolve_pretrained
 
 logger = logging.getLogger("lerobot-training")
@@ -51,22 +51,54 @@ def ensure_converter() -> None:
     importlib.invalidate_caches()
 
 
-def check_rewordings(policy: str, paraphrases) -> None:
-    """Stop if the policy would get nothing from the labels: the rewordings are all it takes."""
-    if not any(text != task for task, texts in (paraphrases or {}).items() for text in texts):
-        raise SystemExit(f"labels package: {labels.PARAPHRASES_FILE} has no rewording; {policy} needs one")
+def check_rewordings(policy: str, paraphrases, command_tasks: set[str], fraction: float,
+                     tasks: set[str] | None = None) -> None:
+    """Stop if the policy would get nothing from the labels for its full tasks. No frame reads a full task
+    at a command fraction of 1. Command-only tasks need no rewording; `tasks`, the dataset's, are unknown before
+    conversion, when command_tasks may be all of them."""
+    if fraction == 1 or command_tasks and (tasks is None or tasks <= command_tasks):
+        return
+    if not any(text != task for task, texts in (paraphrases or {}).items() if task not in command_tasks
+               for text in texts):
+        raise SystemExit(f"labels package: {labels.PARAPHRASES_FILE} has no rewording; {policy} needs one unless "
+                         "every task is command-only")
 
 
-def apply_labels(args: argparse.Namespace, summary, work: Path, spans, paraphrases) -> tuple[dict, dict]:
+def apply_labels(args: argparse.Namespace, summary, work: Path, spans, paraphrases, command_tasks: set[str],
+                 eval_split: float) -> tuple[dict, dict]:
     """Match the labels to work/dataset; returns (their metadata, the trainer's extra environment)."""
-    labels.join(spans, summary.episode_frames)  # for its checks: no policy reads the labelled text
-    words = labels.wordings(paraphrases, sorted(summary.tasks_written))
-    check_rewordings(args.policy, paraphrases)
+    rows = labels.join(spans, summary.episode_frames)  # checked even if no frame trains on a command
+    words = labels.wordings(paraphrases, sorted(summary.tasks_written), command_tasks)
+    check_rewordings(args.policy, paraphrases, command_tasks, args.label_command_fraction, set(words))
     path = work / "paraphrases.json"  # model.launch swaps the wording as samples load
     path.write_text(json.dumps(words))
+    env = {paraphrase.ENV: str(path)}
     meta = {"package": args.labels, "paraphrases": {task: len(wordings) - 1 for task, wordings in words.items()}}
     logger.info("labels: paraphrases per task %s", meta["paraphrases"])
-    return meta, {paraphrase.ENV: str(path)}
+    if args.label_command_fraction:  # the command replaces the wording
+        reworded = {task for task, wordings in words.items() if len(wordings) > 1}
+        command_meta, command_env = apply_commands(args, summary, work, rows, command_tasks, reworded, eval_split)
+        meta, env = {**meta, **command_meta}, {**env, **command_env}
+    return meta, env
+
+
+def apply_commands(args: argparse.Namespace, summary, work: Path, rows: dict, command_tasks: set[str],
+                   reworded: set[str], eval_split: float) -> tuple[dict, dict]:
+    """The table model.launch needs to train frames on their current command; returns (metadata, environment)."""
+    tasks = commands.episode_tasks(work / "dataset", summary.episode_frames)
+    table = commands.table(rows, summary.episode_frames, command_tasks, tasks, reworded)
+    trained = commands.trained(summary.episode_frames, tasks, eval_split)
+    per_command = commands.counts(table, args.label_command_fraction, trained)
+    total, used = int(trained.sum()), sum(per_command.values())
+    only = int((table["only"] & trained).sum())
+    logger.info("commands: %d of %d training frames use the current command (%d command-only), %d the full task "
+                "(%d frames held out for eval); per command %s", used, total, only, total - used,
+                len(trained) - total, per_command)
+    path = work / "commands.npz"
+    commands.save(path, table, args.label_command_fraction, args.policy)
+    meta = {"command_fraction": args.label_command_fraction, "command_frames": per_command,
+            "command_share": used / total}
+    return meta, {commands.ENV: str(path)}
 
 
 def versions() -> dict[str, str]:
@@ -227,9 +259,13 @@ def main(argv: list[str] | None = None) -> None:
     if args.labels:  # also before conversion, so a bad package fails early
         with tempfile.TemporaryDirectory(prefix="labels-") as dest:
             pkg_dir = download_package(args.labels, Path(dest))
-            package_labels = labels.load_package(pkg_dir)
-        spans, paraphrases = package_labels
-        check_rewordings(args.policy, paraphrases)
+            package_labels = (*labels.load_package(pkg_dir), labels.load_command_tasks(pkg_dir))
+        spans, paraphrases, command_tasks = package_labels
+        if command_tasks and not args.label_command_fraction:
+            raise SystemExit(f"labels package: {labels.COMMAND_TASKS_FILE} lists command-only tasks "
+                             f"{sorted(command_tasks)}, whose placeholder would reach the policy: set "
+                             "--label_command_fraction above 0")
+        check_rewordings(args.policy, paraphrases, command_tasks, args.label_command_fraction)
         labels.warn_tags(args.sequences_file, spans)
     with tempfile.TemporaryDirectory(prefix="lerobot-") as tmp:
         work = Path(tmp)
@@ -247,7 +283,8 @@ def main(argv: list[str] | None = None) -> None:
         run_dir = work / "run"  # must not exist: lerobot-train refuses an existing output_dir
         flags = train_flags(args, dataset_root=work / "dataset", output_dir=run_dir) + cloud.shm_workers()
         if package_labels:
-            labels_meta, labels_env = apply_labels(args, summary, work, *package_labels)
+            eval_split = float(as_dict(flags)["--dataset.eval_split"])  # --extra included
+            labels_meta, labels_env = apply_labels(args, summary, work, *package_labels, eval_split)
         if args.relative_actions:
             relative.write_action_stats(work / "dataset", flags)
         metrics_path = work / "metrics.jsonl"

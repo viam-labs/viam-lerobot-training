@@ -9,7 +9,7 @@ before training starts.
 
 from lerobot.scripts import lerobot_train
 
-from model import paraphrase, state_aug
+from model import command_loss, commands, paraphrase, state_aug
 from model.metrics import ViamLogger
 
 if not hasattr(lerobot_train, "TrackioLogger"):
@@ -17,6 +17,8 @@ if not hasattr(lerobot_train, "TrackioLogger"):
 lerobot_train.TrackioLogger = ViamLogger
 state_aug.install()
 paraphrase.install()
+commands.install()  # after paraphrase: the command replaces its wording
+command_loss.install()
 
 if __name__ == "__main__":
     lerobot_train.main()

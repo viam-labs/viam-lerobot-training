@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from export_fixture import build_export, local_files
@@ -314,8 +315,8 @@ def recorded(*lengths):
 EPISODE_FRAMES = recorded(20, 20)
 
 
-def label_package(root, episode_frames, *, paraphrases=True, skip=()):
-    """A labels package covering each episode with two subtasks.
+def label_package(root, episode_frames, *, paraphrases=True, skip=(), command_tasks=None, cut=2):
+    """A labels package covering each episode with two subtasks, the second from frame `cut`.
     paraphrases: True, False (no file), "empty" (a file without rows) or (task, text) rows."""
     import pandas as pd
 
@@ -323,12 +324,14 @@ def label_package(root, episode_frames, *, paraphrases=True, skip=()):
     for _, tags, ticks in episode_frames:
         [name] = [t for t in tags if t.startswith("episode:")]
         if name not in skip:
-            spans += [(name, "subtask", "reach", ticks[0], ticks[2]),
-                      (name, "subtask", "grasp", ticks[2], ticks[-1])]
+            spans += [(name, "subtask", "reach", ticks[0], ticks[cut]),
+                      (name, "subtask", "grasp", ticks[cut], ticks[-1])]
     spans = pd.DataFrame(spans, columns=["episode", "kind", "text", "start_time", "end_time"]).assign(camera=None)
     for col in ("start_time", "end_time"):
         spans[col] = pd.to_datetime(spans[col], unit="s", utc=True).dt.round("us")
     root.mkdir(parents=True)
+    if command_tasks is not None:
+        (root / "command_tasks.json").write_text(json.dumps(command_tasks))
     spans.to_parquet(root / "sequence_annotations.parquet")
     if paraphrases:
         rows = {True: [("pick", "grab"), ("pick", "lift")], "empty": []}.get(paraphrases, paraphrases)
@@ -336,7 +339,19 @@ def label_package(root, episode_frames, *, paraphrases=True, skip=()):
     return root
 
 
-def run_labelled(monkeypatch, tmp_path, *flags, events=None, skip=(), episode_frames=None, paraphrases=True):
+def write_episode_meta(dataset_root, tasks, lengths):
+    """The part of a LeRobot v3 dataset's episode metadata that the job reads."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    path = dataset_root / "meta" / "episodes" / "chunk-000" / "file-000.parquet"
+    path.parent.mkdir(parents=True)
+    pq.write_table(pa.table({"episode_index": list(range(len(lengths))), "tasks": [[t] for t in tasks[:len(lengths)]],
+                             "length": lengths}), path)
+
+
+def run_labelled(monkeypatch, tmp_path, *flags, events=None, skip=(), episode_frames=None, paraphrases=True,
+                 tasks=("pick", "pick"), command_tasks=None, cut=2):
     """main() with a stubbed converter, registry and trainer; returns what each of them was asked to do."""
     import subprocess
 
@@ -347,12 +362,14 @@ def run_labelled(monkeypatch, tmp_path, *flags, events=None, skip=(), episode_fr
         seen["events"].append("convert")
         (dataset_root / "meta").mkdir(parents=True)
         (dataset_root / "meta" / "info.json").write_text("{}")
-        return SimpleNamespace(episodes_written=2, frames_written=8, skipped=[], tasks_written={"pick"},
+        write_episode_meta(dataset_root, tasks, [len(ticks) for _, _, ticks in episode_frames])
+        return SimpleNamespace(episodes_written=2, frames_written=8, skipped=[], tasks_written=set(tasks),
                                episode_frames=episode_frames)
 
     def download(ref, dest):
         seen["events"].append(f"download {ref}")
-        return label_package(dest / "pkg", episode_frames, skip=skip, paraphrases=paraphrases)
+        return label_package(dest / "pkg", episode_frames, skip=skip, paraphrases=paraphrases,
+                             command_tasks=command_tasks, cut=cut)
 
     popen = subprocess.Popen
 
@@ -362,9 +379,13 @@ def run_labelled(monkeypatch, tmp_path, *flags, events=None, skip=(), episode_fr
         path = kw["env"].get("VIAM_PARAPHRASES")
         if path:  # the file only lasts as long as the run
             seen["paraphrases"] = path, json.loads(open(path).read())
+        path = kw["env"].get("VIAM_COMMANDS")
+        if path:
+            seen["commands"] = dict(np.load(path))
         return popen(cmd, **kw)
 
     monkeypatch.delenv("VIAM_PARAPHRASES", raising=False)
+    monkeypatch.delenv("VIAM_COMMANDS", raising=False)
     monkeypatch.setattr(training.subprocess, "Popen", spy)
     monkeypatch.setattr(training, "ensure_converter", lambda: seen["events"].append("ensure_converter"))
     monkeypatch.setattr(training, "download_package", download)
